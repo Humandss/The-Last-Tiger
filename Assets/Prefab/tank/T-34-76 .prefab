@@ -1933,6 +1933,8 @@ MonoBehaviour:
   fireSpawnPoint: {fileID: 7643889401392790825}
   explosionPoint: {fileID: 3141526142583632171}
   blowoff: {fileID: 2556135648069578621}
+  shockWavePrefab: {fileID: 1684488725729502, guid: c44c4c982666c8441b67519e57f8c1dd,
+    type: 3}
   ammoExplosionPrefab: {fileID: 3036022590825715946, guid: 097376dea5e9b6c48944abcf351ff284,
     type: 3}
   ammoFirePrefab: {fileID: 3494904463166963530, guid: e03ac3080d5efdb46b76adf0f358a905,
@@ -4000,6 +4002,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   normalSource: {fileID: 7075226917992862333}
   loopSource: {fileID: 6887127952022824344}
+  normalSourceMinDist: 200
+  normalSourceMaxDist: 3000
   turretAudioSource: {fileID: 6887127952022824344}
   turretMovingClip: {fileID: 8300000, guid: 44800a82773ce804c9be71bea125cc00, type: 3}
   fadeSpeed: 3
