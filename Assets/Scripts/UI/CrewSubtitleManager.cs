@@ -70,7 +70,7 @@ public class CrewSubtitleManager : MonoBehaviour
 
         if (!TryResolve(cue, out string speaker, out string line)) return;
         float showFor = Mathf.Max(minDisplaySeconds, duration);
-        overlay.ShowLine(speaker, line, showFor);
+        overlay.ShowLineNow(speaker, line, showFor);   // 승무원 무전: 겹치면 위로 쌓이며 흐려짐
     }
 
     private bool TryResolve(CrewSubtitleCue cue, out string speaker, out string line)

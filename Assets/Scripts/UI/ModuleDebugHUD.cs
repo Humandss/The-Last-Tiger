@@ -10,6 +10,9 @@ public class ModuleDebugHUD : MonoBehaviour
 {
     public static ModuleDebugHUD Instance { get; private set; }
 
+    /// <summary>왼쪽 아래 내 전차 피해 텍스트 로그 (기본 끔)</summary>
+    public static bool ShowPlayerLog = false;
+
     [Header("Display")]
     [field: SerializeField] public bool show = true;
     [SerializeField] private float keepAliveSeconds = 2.0f;
@@ -59,11 +62,17 @@ public class ModuleDebugHUD : MonoBehaviour
 
         if (channel == DebugHudChannel.Player)
         {
+            // 내 전차 피해 로그(왼쪽 아래)는 끔 (화면 왼쪽 아래를 비워 둠)
+            if (!ShowPlayerLog || TankStatusHUD.Active) return;
+
             playerActive = mgr;
             playerText = text;
             playerTtl = keepAliveSeconds;
             return;
         }
+
+        // 적 피해 로그(왼쪽 위)는 엑스레이 피격 분석 창이 대신한다 (XRayHitCam.Enabled = false면 예전 로그)
+        if (XRayHitCam.Enabled) return;
 
         enemyActive = mgr;
         enemyText = text;

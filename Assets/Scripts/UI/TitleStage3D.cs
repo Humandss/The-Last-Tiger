@@ -347,7 +347,8 @@ public class TitleStage3D : MonoBehaviour
     // ── 출격 연출 ────────────────────────────────────────
     /// <summary>
     /// "출격" 연출 (약 3초):
-    ///  ① 쌍안경을 가슴께로 내림  ② 오른손을 뻗어 열려 있는 해치 뚜껑 가장자리를 잡음
+    ///  ① 쌍안경을 가슴께로 내리며 몸을 해치 뚜껑 쪽(뒤 오른쪽)으로 돌림 (팔만 뒤로 꺾지 않게)
+    ///  ② 오른손을 앞으로 뻗어 뚜껑 가장자리를 잡음
     ///  ③ 뚜껑을 끌어당기며 해치 안으로 내려감 (손은 뚜껑 가장자리를 계속 붙잡음)  ④ 뚜껑이 닫히며 살짝 튕김
     /// 그동안 카메라는 큐폴라로 천천히 다가간다. 끝나면 TitleScreenUI가 화면을 검게 덮고 다음 씬으로.
     /// </summary>
@@ -366,8 +367,22 @@ public class TitleStage3D : MonoBehaviour
         Vector3 toCam = camStart - cupola; toCam.y = 0f; toCam.Normalize();
         Vector3 camEnd = cupola + toCam * 2.8f + Vector3.up * 1.1f;
 
-        Vector3 cmdStart = _commander != null ? _commander.localPosition : Vector3.zero;
-        Vector3 cmdEnd   = cmdStart - Vector3.up * 1.45f;     // 포탑 로컬 아래로 (해치 안으로)
+        // 몸 돌리기: 엉덩이를 축으로 회전해, 해치 손잡이가 몸 앞 오른쪽(약 45°)에 오게
+        Transform cmdParent = _commander != null ? _commander.parent : null;
+        Quaternion cmdRot0  = _commander != null ? _commander.localRotation : Quaternion.identity;
+        Vector3 hipsLocal0  = Vector3.zero;
+        float turnDeg = 0f;
+        if (_commander != null && _cmdHips != null && cmdParent != null)
+        {
+            hipsLocal0 = cmdParent.InverseTransformPoint(_cmdHips.position);
+            if (_hatchHinge != null)
+            {
+                Vector3 toHatch = _hatchHinge.TransformPoint(new Vector3(0f, 0f, 0.55f)) - _cmdHips.position;
+                toHatch.y = 0f;
+                float a = Vector3.SignedAngle(Vector3.ProjectOnPlane(_commander.forward, Vector3.up), toHatch, Vector3.up);
+                turnDeg = Mathf.DeltaAngle(0f, a - 45f);
+            }
+        }
 
         // 쌍안경은 머리 대신 왼손에 붙여 같이 내려가게
         if (_binoculars != null && _armL != null) _binoculars.SetParent(_armL.hand, true);
@@ -395,20 +410,24 @@ public class TitleStage3D : MonoBehaviour
             _cam.transform.rotation = Quaternion.LookRotation(look - pos, Vector3.up);
             _cam.fieldOfView = Mathf.Lerp(fovStart, fovStart * 0.75f, c);
 
-            // ── 해치 뚜껑: 40%~85% 끌어당겨 닫힘, 85%~95% 살짝 튕김
+            // ── 해치 뚜껑: 45%~85% 끌어당겨 닫힘, 85%~95% 살짝 튕김
             if (_hatchHinge != null)
             {
-                float close  = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((u - 0.40f) / 0.45f));
+                float close  = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((u - 0.45f) / 0.40f));
                 float settle = Mathf.Clamp01((u - 0.85f) / 0.10f);
                 float bounce = settle > 0f && settle < 1f ? Mathf.Sin(settle * Mathf.PI) * 0.05f : 0f;
                 _hatchHinge.localRotation = Quaternion.SlerpUnclamped(_hatchOpenLocal, _hatchClosedLocal, close - bounce);
             }
 
-            // ── 전차장: 40%~88% 해치 안으로 (처음엔 천천히)
-            if (_commander != null)
+            // ── 전차장: 8%~40% 몸을 해치 쪽으로 돌림, 45%~88% 해치 안으로 (처음엔 천천히)
+            if (_commander != null && _cmdHips != null && cmdParent != null)
             {
-                float d = Mathf.Clamp01((u - 0.40f) / 0.48f);
-                _commander.localPosition = Vector3.Lerp(cmdStart, cmdEnd, d * d);
+                float turnK = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((u - 0.08f) / 0.32f));
+                _commander.localRotation = Quaternion.AngleAxis(turnDeg * turnK, Vector3.up) * cmdRot0;
+
+                float d = Mathf.Clamp01((u - 0.45f) / 0.43f);
+                Vector3 hipsWant = cmdParent.TransformPoint(hipsLocal0 - Vector3.up * (1.45f * d * d));   // 포탑 로컬 아래로 (해치 안으로)
+                _commander.position += hipsWant - _cmdHips.position;                                      // 엉덩이를 축으로 회전·하강
                 if (u > 0.9f && _commander.gameObject.activeSelf) _commander.gameObject.SetActive(false);
             }
 
@@ -426,12 +445,12 @@ public class TitleStage3D : MonoBehaviour
                 targetL = Vector3.Lerp(targetL, rimL, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((u - 0.30f) / 0.25f)));
                 PoseArm(_armL, targetL, DefaultPole(r, _armL.side));
 
-                // 오른손: 0~20% 눈 → 가슴, 20~40% 뚜껑 가장자리로 뻗기, 이후 뚜껑 가장자리를 붙잡고 따라감
+                // 오른손: 0~20% 눈 → 가슴, 25~45% (몸을 돌린 뒤) 앞쪽의 뚜껑 가장자리로 뻗기, 이후 붙잡고 따라감
                 Vector3 handle = _hatchHinge != null ? _hatchHinge.TransformPoint(new Vector3(0f, 0f, 0.55f)) : chestR + r.up * 0.6f;
                 Vector3 targetR = Vector3.Lerp(r.TransformPoint(gripR0), chestR, lowerK);
-                float reachK = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((u - 0.20f) / 0.20f));
+                float reachK = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((u - 0.25f) / 0.20f));
                 targetR = Vector3.Lerp(targetR, handle, reachK);
-                Vector3 reachPole = r.right * _armR.side * 1.0f + r.forward * 0.4f + r.up * 0.1f;   // 팔을 들 때 팔꿈치는 바깥·앞
+                Vector3 reachPole = r.right * _armR.side * 0.8f - r.up * 0.5f + r.forward * 0.2f;   // 앞으로 뻗을 때 팔꿈치는 바깥·아래
                 PoseArm(_armR, targetR, Vector3.Lerp(DefaultPole(r, _armR.side), reachPole, reachK));
             }
             yield return null;
@@ -581,6 +600,7 @@ public class TitleStage3D : MonoBehaviour
 
         root.SetParent(_turret != null ? _turret : _tank, true);
         _commander = root;
+        _cmdHips = hips;
         _commanderBaseRot = root.localRotation;
     }
 
@@ -592,7 +612,7 @@ public class TitleStage3D : MonoBehaviour
         public float side;                       // +1 = 오른팔, -1 = 왼팔
     }
     private ArmRig _armL, _armR;
-    private Transform _cmdChest, _cmdHead, _binoculars;
+    private Transform _cmdChest, _cmdHead, _binoculars, _cmdHips;
 
     private void PoseWithBinoculars(Transform root)
     {

@@ -187,6 +187,7 @@ public class VoiceRealtimeClient : MonoBehaviour
         {
             Debug.LogWarning($"[VoiceWS] 음성 서버 연결 끊김 ({reason}) — {reconnectInterval:0}초마다 재연결 시도");
             _loggedDisconnect = true;
+            RadioFailureVoice.NotifyConnectionLost();   // 무전수: "무전기 고장! 수동 명령 부탁드립니다"
         }
     }
 
@@ -541,6 +542,7 @@ public class VoiceRealtimeClient : MonoBehaviour
             {
                 _processingUntil = 0f;
                 Flash("● 명령을 알아듣지 못했습니다 — 다시 말해 주세요", yellow, 2f);
+                RadioFailureVoice.NotifyNotUnderstood();   // 응답 없음 → 전차장: "젠장! 무전기 말썽!"
                 text  = _flashText;
                 color = _flashColor;
             }

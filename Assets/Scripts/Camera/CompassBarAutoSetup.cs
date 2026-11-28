@@ -39,6 +39,12 @@ public class CompassBarAutoSetup : MonoBehaviour
     private float lastObservedYaw = float.NaN;
     private float lastActivityTime = -999f;
 
+    // 표시 (지정한 적 방향 · 차체 방향 · 현재 방위)
+    private Image enemyMarker;
+    private Image hullMarker;
+    private Text headingText;
+    private GunnerController gunnerRef;
+
     private void Awake()
     {
         if (buildOnAwake)
@@ -59,6 +65,8 @@ public class CompassBarAutoSetup : MonoBehaviour
         runtimeBar.Configure(t, runtimeStripA, runtimeStripB, widthPer360);
         runtimeBar.SetUseLocalYaw(false);
 
+        bool hasTarget = UpdateMarkers(t);
+        if (hasTarget) lastActivityTime = Time.unscaledTime;   // 표적을 지정해 두면 계속 보이게
         UpdateAutoFade(t);
     }
 
@@ -88,6 +96,18 @@ public class CompassBarAutoSetup : MonoBehaviour
 
         if (createCenterMarker)
             EnsureCenterMarker(root, barHeight);
+
+        // 금색 테두리 + 꺾쇠, 표적·차체 표시, 현재 방위 숫자
+        if (root.Find("Frame") == null) HudArt.Frame(root, HudArt.GoldDim, HudArt.Gold, 12f);
+        if (enemyMarker == null)
+        {
+            enemyMarker = HudArt.Img(viewport, "EnemyMarker", HudArt.TriangleUp(), HudArt.Enemy,
+                                     new Vector2(0.5f, 1f), new Vector2(0f, -6f), new Vector2(14f, 12f));
+            enemyMarker.rectTransform.localEulerAngles = new Vector3(0f, 0f, 180f);   // 아래를 가리키게
+            hullMarker = HudArt.Img(viewport, "HullMarker", null, HudArt.HullBlue,
+                                    new Vector2(0.5f, 0f), new Vector2(0f, 3f), new Vector2(16f, 5f));
+            headingText = HudArt.Label(root, "000", 14, HudArt.Gold, new Vector2(0.5f, 0f), new Vector2(0f, -27f), new Vector2(80f, 18f), bold: true);
+        }
 
         CompassBar bar = root.GetComponent<CompassBar>();
         if (bar == null) bar = root.gameObject.AddComponent<CompassBar>();
@@ -221,7 +241,7 @@ public class CompassBarAutoSetup : MonoBehaviour
     {
         Image image = viewport.GetComponent<Image>();
         if (image == null) image = viewport.gameObject.AddComponent<Image>();
-        image.color = backgroundColor;
+        image.color = HudArt.Panel;   // 게임 UI와 같은 남색 패널 (예전 backgroundColor 대신)
 
         RectMask2D mask = viewport.GetComponent<RectMask2D>();
         if (mask == null) viewport.gameObject.AddComponent<RectMask2D>();
@@ -246,6 +266,7 @@ public class CompassBarAutoSetup : MonoBehaviour
         Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         if (font == null) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
 
+        float labelY = height * 0.36f;
         for (int deg = 0; deg < 360; deg += 15)
         {
             float x = (deg / 360f) * width;
@@ -253,16 +274,21 @@ public class CompassBarAutoSetup : MonoBehaviour
             if (deg % 90 == 0)
             {
                 string dir = GetCardinal(deg);
-                CreateLabel(labelsRoot, font, $"Cardinal_{dir}", dir, x, height * 0.50f, 34f, 30, FontStyle.Bold, cardinalTextColor);
+                CreateLabel(labelsRoot, font, $"Cardinal_{dir}", dir, x, labelY, 40f, 22, FontStyle.Bold, HudArt.Gold);
+            }
+            else if (deg % 45 == 0)
+            {
+                string dir = GetCardinal(deg);
+                CreateLabel(labelsRoot, font, $"Cardinal_{dir}", dir, x, labelY, 40f, 17, FontStyle.Bold, HudArt.Ink);
             }
             else
             {
-                CreateLabel(labelsRoot, font, $"Deg_{deg}", deg.ToString(), x, height * 0.20f, 48f, 16, FontStyle.Normal, degreeTextColor);
+                CreateLabel(labelsRoot, font, $"Deg_{deg}", deg.ToString(), x, labelY, 48f, 13, FontStyle.Normal, HudArt.InkDim);
             }
         }
 
-        // Duplicate 0/360 label at strip end so N is not clipped on wrap seam.
-        CreateLabel(labelsRoot, font, "Cardinal_N_360", "N", width, height * 0.50f, 34f, 30, FontStyle.Bold, cardinalTextColor);
+        // 0/360 이음매에서 N이 잘리지 않게 끝에 하나 더
+        CreateLabel(labelsRoot, font, "Cardinal_N_360", "N", width, labelY, 40f, 22, FontStyle.Bold, HudArt.Gold);
     }
 
     private void CreateLabel(RectTransform parent, Font font, string name, string textValue, float x, float y, float width, int fontSize, FontStyle style, Color color)
@@ -298,25 +324,63 @@ public class CompassBarAutoSetup : MonoBehaviour
         switch (deg)
         {
             case 0: return "N";
+            case 45: return "NE";
             case 90: return "E";
+            case 135: return "SE";
             case 180: return "S";
+            case 225: return "SW";
             case 270: return "W";
+            case 315: return "NW";
             default: return "";
         }
     }
 
     private void EnsureCenterMarker(RectTransform root, float height)
     {
-        RectTransform marker = GetOrCreateRect(root, "CenterMarker");
-        marker.anchorMin = new Vector2(0.5f, 1f);
-        marker.anchorMax = new Vector2(0.5f, 1f);
-        marker.pivot = new Vector2(0.5f, 1f);
-        marker.anchoredPosition = new Vector2(0f, 0f);
-        marker.sizeDelta = new Vector2(14f, 12f);
+        // 씬에 저장돼 있던 예전 흰색 표시는 지우고 새로 만든다
+        foreach (var n in new[] { "CenterMarker", "CenterLine" })
+        {
+            Transform old = root.Find(n);
+            if (old != null) { old.name = "_old"; Destroy(old.gameObject); }
+        }
+        HudArt.Img(root, "CenterMarker", HudArt.TriangleUp(), HudArt.Gold,
+                   new Vector2(0.5f, 0f), new Vector2(0f, -7f), new Vector2(14f, 11f));
+        HudArt.Img(root, "CenterLine", null, HudArt.Gold,
+                   new Vector2(0.5f, 1f), new Vector2(0f, -height * 0.2f), new Vector2(2f, height * 0.4f));
+    }
 
-        Image image = marker.GetComponent<Image>();
-        if (image == null) image = marker.gameObject.AddComponent<Image>();
-        image.color = new Color(0.95f, 0.95f, 0.95f, 0.95f);
+    /// <summary>지정한 적(빨간 삼각형)·차체 방향(파란 칸)·현재 방위 숫자. 표적이 있으면 true</summary>
+    private bool UpdateMarkers(Transform view)
+    {
+        if (enemyMarker == null) return false;
+        if (gunnerRef == null) gunnerRef = FindAnyObjectByType<GunnerController>();
+
+        float viewYaw = GetWorldYaw(view);
+        if (headingText != null) headingText.text = (Mathf.RoundToInt(viewYaw) % 360).ToString("000") + "\u00B0";
+
+        float half = barWidth * 0.5f;
+        float ToX(float yaw) => Mathf.DeltaAngle(viewYaw, yaw) / 360f * widthPer360;
+
+        Transform hull = gunnerRef != null ? gunnerRef.HullTransform : null;
+        if (hull != null)
+        {
+            float x = ToX(GetWorldYaw(hull));
+            hullMarker.enabled = Mathf.Abs(x) < half - 8f;
+            hullMarker.rectTransform.anchoredPosition = new Vector2(x, 3f);
+        }
+        else hullMarker.enabled = false;
+
+        Transform tgt = gunnerRef != null ? gunnerRef.DesignatedTarget : null;
+        bool has = tgt != null && tgt.gameObject.activeInHierarchy;
+        if (has)
+        {
+            Vector3 d = tgt.position - view.position; d.y = 0f;
+            float bearing = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
+            float x = Mathf.Clamp(ToX(bearing), -half + 8f, half - 8f);   // 범위 밖이면 가장자리에 붙여 방향만 알려줌
+            enemyMarker.rectTransform.anchoredPosition = new Vector2(x, -6f);
+        }
+        enemyMarker.enabled = has;
+        return has;
     }
 
     private Texture2D CreateOrUpdateTexture(int width, int height)
@@ -338,20 +402,19 @@ public class CompassBarAutoSetup : MonoBehaviour
         for (int i = 0; i < pixels.Length; i++) pixels[i] = clear;
         generatedTexture.SetPixels(pixels);
 
-        DrawHorizontalLine(generatedTexture, Mathf.RoundToInt(height * 0.2f), new Color(1f, 1f, 1f, 0.2f));
-
         for (int deg = 0; deg <= 360; deg += 5)
         {
             int x = Mathf.RoundToInt((deg / 360f) * (width - 1));
 
-            float scale = 0.2f;
-            if (deg % 90 == 0) scale = 0.65f;
-            else if (deg % 45 == 0) scale = 0.5f;
-            else if (deg % 15 == 0) scale = 0.35f;
+            float scale = 0.12f;
+            if (deg % 90 == 0) scale = 0.30f;
+            else if (deg % 45 == 0) scale = 0.24f;
+            else if (deg % 15 == 0) scale = 0.18f;
 
             int tickHeight = Mathf.Max(3, Mathf.RoundToInt(height * scale));
-            Color c = (deg % 90 == 0) ? new Color(1f, 0.95f, 0.45f, 1f) : tickColor;
-            DrawVerticalLine(generatedTexture, x, 0, tickHeight, c);
+            Color c = (deg % 90 == 0) ? HudArt.Gold
+                    : (deg % 15 == 0) ? new Color(0.91f, 0.89f, 0.84f, 0.85f) : new Color(0.91f, 0.89f, 0.84f, 0.40f);
+            DrawVerticalLine(generatedTexture, x, height - tickHeight, tickHeight, c);   // 위쪽 가장자리에서 아래로
         }
 
         generatedTexture.Apply(false, false);

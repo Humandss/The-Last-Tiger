@@ -266,7 +266,10 @@ public class MissionManager : MonoBehaviour
         // 씬 로드 후 페이드아웃을 담당할 컴포넌트 부착
         canvasGo.AddComponent<ReturnFadeOut>().Init(cg, returnFadeDuration);
 
-        SceneManager.LoadScene(briefingSceneName);
+        // 작전 완료 → 작전 지도에서 엔딩 에필로그 (지도 씬이 없으면 바로 타이틀)
+        Time.timeScale = 1f;
+        if (!MapSceneUI.PlayEpilogue())
+            SceneManager.LoadScene(briefingSceneName);
     }
 
     // ── 씬 로드 후 페이드아웃 컴포넌트 ───────────────────

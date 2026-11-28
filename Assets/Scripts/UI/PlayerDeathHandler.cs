@@ -108,6 +108,8 @@ public class PlayerDeathHandler : MonoBehaviour
         var fadeOut = canvasGo.AddComponent<DeathCanvasFadeOut>();
         fadeOut.Init(cg, fadeDuration);
 
+        // 지도 씬에서 "방어선 돌파" 패배 장면 → 타이틀. 지도 씬이 빌드에 없으면 바로 타이틀로
+        if (MapSceneUI.PlayDefeat()) { Debug.Log("[PlayerDeathHandler] 패배 지도 장면"); yield break; }
         Debug.Log($"[PlayerDeathHandler] LoadScene: {briefingSceneName}");
         SceneManager.LoadScene(briefingSceneName);
     }

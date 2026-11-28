@@ -27,16 +27,19 @@ public class RealtimeCmdBridge_JsonUtility : MonoBehaviour
         if (w == null)
         {
             Debug.LogWarning("[Bridge] w == null, 파싱 실패");
+            RadioFailureVoice.NotifyNotUnderstood();
             return;
         }
 
         Debug.Log($"[Bridge] raw_text={w.raw_text} conf={w.confidence} cmds={w.commands?.Count ?? 0}");
 
+        int recognized = 0;
         if (w.commands == null || w.commands.Count == 0)
         {
             Debug.Log("[Bridge] commands 없음");
             if (fallbackToSttParser && !string.IsNullOrWhiteSpace(w.raw_text))
-                dispatcher.EnqueueFromStt(w.raw_text);
+                recognized += dispatcher.EnqueueFromStt(w.raw_text);
+            if (recognized == 0) RadioFailureVoice.NotifyNotUnderstood();   // 전차장: "젠장! 무전기 말썽!"
             return;
         }
 
@@ -51,7 +54,7 @@ public class RealtimeCmdBridge_JsonUtility : MonoBehaviour
             {
                 Debug.Log($"[Bridge] confidence 낮아서 스킵: {conf} < {minConfidence}");
                 if (fallbackToSttParser && !string.IsNullOrWhiteSpace(c.raw_text))
-                    dispatcher.EnqueueFromStt(c.raw_text);
+                    recognized += dispatcher.EnqueueFromStt(c.raw_text);
                 continue;
             }
 
@@ -71,7 +74,10 @@ public class RealtimeCmdBridge_JsonUtility : MonoBehaviour
 
             Debug.Log($"[Bridge] → EnqueueParsed {role} / {parsed}");
             dispatcher.EnqueueParsed(role, parsed);
+            recognized++;
         }
+
+        if (recognized == 0) RadioFailureVoice.NotifyNotUnderstood();   // 명령은 왔지만 하나도 실행 못 함
     }
 
     // =========================================================

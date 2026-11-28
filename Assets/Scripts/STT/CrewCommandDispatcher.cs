@@ -20,11 +20,14 @@ public class CrewCommandDispatcher : MonoBehaviour
         if (loader == null) Debug.LogError("[Dispatcher] LoaderController 연결 안됨!");
     }
 
-    public void EnqueueFromStt(string stt)
+    /// <summary>음성 인식 문장을 파싱해 큐에 넣는다. 알아들은 명령 수를 돌려준다 (조종수 명령은 무시해도 인식한 것으로 셈)</summary>
+    public int EnqueueFromStt(string stt)
     {
+        int recognized = 0;
         var map = CrewParser.Parse(stt);
         foreach (var kv in map)
         {
+            recognized += kv.Value.Count;
             // ✅ driver 명령은 완전히 무시
             if (kv.Key == CrewRole.Driver)
             {
@@ -40,6 +43,7 @@ public class CrewCommandDispatcher : MonoBehaviour
 
             Debug.Log($"[Parse] {kv.Key} => {string.Join(", ", kv.Value)}");
         }
+        return recognized;
     }
 
     public void EnqueueParsed(CrewRole role, ParsedCmd cmd)

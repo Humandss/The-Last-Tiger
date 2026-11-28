@@ -165,7 +165,7 @@ public static class TitleArtGenerator
         cfg.smokePrefab    = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefab/Fire/Smoke2.prefab");
         cfg.firePrefab     = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefab/Fire/Fire2.prefab");
         cfg.exhaustPrefab  = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefab/exhaust/exhaust.prefab");
-        cfg.commanderPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/WW2_German_soilders/Soilders/FBX_soilders/Wehrmacht_A/Wehrmacht_A_prefab.prefab");
+        cfg.commanderPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/WW2_German_soilders/Soilders/FBX_soilders/Wehrmacht_C/Wehrmacht_C_Prefab.prefab");   // 방탄모 대신 약모 쓴 모델
         cfg.grassPrefabs = new[]
         {
             AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefab/grass/Grass_A.prefab"),

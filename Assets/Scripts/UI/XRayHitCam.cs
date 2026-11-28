@@ -1,0 +1,642 @@
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering.Universal;
+using UnityEngine.UI;
+
+/// <summary>
+/// 워썬더식 "피격 분석" 엑스레이 창 (화면 왼쪽 위 — 예전 적 모듈 피해 로그 자리).
+///
+/// 플레이어 포탄이 적 전차 장갑을 관통하면:
+///  1) 그 순간의 전차 모습·부품(모듈) 위치·상태를 복사해 두고 (스냅샷)
+///  2) 약 1.2초 동안 포탄 내부 경로, 신관 폭발 파편, 부품 상태 변화, 격파 여부를 기록한 뒤
+///  3) 멀리 떨어진 별도 무대에 반투명 전차 + 색깔 부품 상자를 세우고, 전용 카메라로 찍어 작은 창에 재생한다.
+///
+/// 기록 지점: BallisticManager(관통·탄 이동·신관 폭발), ShellExplosion(파편 레이), ModuleDamageController(상태 이벤트).
+/// 게임은 멈추지 않는다. 일시정지 메뉴가 열려 있으면 재생도 멈춘다.
+/// </summary>
+public class XRayHitCam : MonoBehaviour
+{
+    /// <summary>끄면 기록·표시 모두 안 함</summary>
+    public static bool Enabled = true;
+
+    // ── 설정 ─────────────────────────────────────────────
+    private const float RecordSeconds = 1.2f;     // 관통 후 피해 기록 시간 (게임 시간)
+    private static readonly Vector3 StageOrigin = new Vector3(0f, -5000f, 0f);
+    private static readonly Vector2 WindowSize = new Vector2(560f, 400f);   // 오른쪽 끝(x≈584)이 위쪽 가운데 방위창(760폭, x 580~1340)에 닿지 않게
+    private static readonly Vector2 WindowPos  = new Vector2(24f, -66f);    // 왼쪽 위 기준, 방위창 높이(50)보다 아래
+    private const int RtWidth = 1024, RtHeight = 662;
+
+    private static readonly Color GhostColor   = new Color(0.55f, 0.75f, 1.00f, 0.13f);
+    private static readonly Color HealthyColor = new Color(0.30f, 0.85f, 0.40f, 0.55f);
+    private static readonly Color DamagedColor = new Color(1.00f, 0.78f, 0.15f, 0.80f);
+    private static readonly Color DeadColor    = new Color(1.00f, 0.22f, 0.18f, 0.90f);
+    private static readonly Color TracerColor  = new Color(1.00f, 0.62f, 0.15f, 1.00f);
+    private static readonly Color FragHitColor = new Color(1.00f, 0.55f, 0.20f, 0.85f);
+    private static readonly Color FragColor    = new Color(1.00f, 0.75f, 0.45f, 0.30f);
+
+    private static XRayHitCam _inst;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics() { _inst = null; _rec = null; _fragActive = false; }
+
+    // ════════════════════════════════════════════════════
+    //  기록
+    // ════════════════════════════════════════════════════
+    private class ModEvent { public int idx; public float t; public ModuleState from, to; }
+    private struct Frag { public Vector3 a, b; public bool hit; }
+    private struct MeshSnap { public Mesh mesh; public Matrix4x4 m; public bool owned; }
+    private struct ModShape { public PrimitiveType shape; public Matrix4x4 m; public bool valid; }
+
+    private class Record
+    {
+        public int shellId;
+        public ModuleManager mgr;
+        public Transform tank;
+        public string tankName, ammoName, zone;
+        public Vector3 hitL, dirL;
+        public float baseMm, effMm, penMm, angle;
+        public readonly List<Vector3> pathL = new List<Vector3>();
+        public bool hasBurst; public Vector3 burstL;
+        public readonly List<Frag> frags = new List<Frag>();
+        public readonly List<ModuleDamageController> mods = new List<ModuleDamageController>();
+        public readonly List<ModuleState> initState = new List<ModuleState>();
+        public readonly List<ModEvent> events = new List<ModEvent>();
+        public bool destroyed;
+        public float t0;
+        public readonly List<MeshSnap> meshes = new List<MeshSnap>();
+        public readonly List<ModShape> shapes = new List<ModShape>();
+        public System.Action unsubscribe;
+    }
+
+    private static Record _rec;           // 기록 중
+    private static bool _fragActive;
+
+    /// <summary>파편 레이 기록이 필요한지 (ShellExplosion이 매 레이마다 확인)</summary>
+    public static bool FragmentsWanted => _fragActive;
+
+    /// <summary>BallisticManager: 장갑 관통 판정 직후</summary>
+    public static void NotifyArmorPenetration(int shellId, bool isPlayerShell, ArmorManager zone,
+        Vector3 point, Vector3 dir, float angleDeg, float baseMm, float effMm, float penMm, ShellData shell)
+    {
+        if (!Enabled || !isPlayerShell || zone == null || _rec != null) return;
+        var mgr = zone.GetComponentInParent<ModuleManager>();
+        if (mgr == null || mgr.GetComponentInChildren<TankAIController>() == null) return;   // 적 전차만
+
+        if (_inst == null) _inst = new GameObject("XRayHitCam").AddComponent<XRayHitCam>();
+        _inst.BeginRecord(shellId, mgr, zone.zoneName, point, dir, angleDeg, baseMm, effMm, penMm,
+                          shell != null ? shell.shellName : "");
+    }
+
+    /// <summary>BallisticManager: 매 물리 스텝 탄 위치 (관통 후 내부 경로)</summary>
+    public static void NotifyShellStep(int shellId, Vector3 pos)
+    {
+        if (_rec == null || _rec.shellId != shellId || _rec.tank == null || _rec.pathL.Count >= 48) return;
+        Vector3 l = _rec.tank.InverseTransformPoint(pos);
+        if ((l - _rec.hitL).sqrMagnitude > 64f) return;     // 반대편으로 빠져나가 8m 넘게 멀어지면 그만
+        _rec.pathL.Add(l);
+    }
+
+    /// <summary>BallisticManager: 신관 폭발 직전 / 직후</summary>
+    public static void NotifyBurstBegin(int shellId, Vector3 origin)
+    {
+        if (_rec == null || _rec.shellId != shellId || _rec.tank == null) return;
+        _rec.hasBurst = true;
+        _rec.burstL = _rec.tank.InverseTransformPoint(origin);
+        _fragActive = true;
+    }
+    public static void NotifyBurstEnd() => _fragActive = false;
+
+    /// <summary>ShellExplosion: 파편 레이 하나 (장갑·부품에 맞은 것만)</summary>
+    public static void NotifyFragmentRay(Vector3 start, Vector3 end, bool hitTarget)
+    {
+        if (!_fragActive || _rec == null || _rec.tank == null || _rec.frags.Count >= 220) return;
+        _rec.frags.Add(new Frag { a = _rec.tank.InverseTransformPoint(start), b = _rec.tank.InverseTransformPoint(end), hit = hitTarget });
+    }
+
+    private void BeginRecord(int shellId, ModuleManager mgr, string zone, Vector3 point, Vector3 dir,
+                             float angle, float baseMm, float effMm, float penMm, string ammo)
+    {
+        var r = new Record
+        {
+            shellId = shellId, mgr = mgr, tank = mgr.transform,
+            tankName = mgr.name.Replace("(Clone)", "").Trim(), ammoName = ammo, zone = zone,
+            angle = angle, baseMm = baseMm, effMm = effMm, penMm = penMm, t0 = Time.time,
+        };
+        Transform tank = r.tank;
+        Matrix4x4 w2l = tank.worldToLocalMatrix;
+        r.hitL = tank.InverseTransformPoint(point);
+        r.dirL = tank.InverseTransformDirection(dir).normalized;
+        r.pathL.Add(r.hitL);
+
+        // 전차 겉모습 스냅샷 (부품 레이어·파티클·꺼진 렌더러 제외)
+        int moduleLayer = LayerMask.NameToLayer("Module");
+        foreach (var mr in tank.GetComponentsInChildren<MeshRenderer>())
+        {
+            if (!mr.enabled || !mr.gameObject.activeInHierarchy || mr.gameObject.layer == moduleLayer) continue;
+            var mf = mr.GetComponent<MeshFilter>();
+            if (mf == null || mf.sharedMesh == null) continue;
+            r.meshes.Add(new MeshSnap { mesh = mf.sharedMesh, m = w2l * mr.transform.localToWorldMatrix });
+        }
+        foreach (var sr in tank.GetComponentsInChildren<SkinnedMeshRenderer>())
+        {
+            if (!sr.enabled || !sr.gameObject.activeInHierarchy || sr.gameObject.layer == moduleLayer || sr.sharedMesh == null) continue;
+            var baked = new Mesh();
+            sr.BakeMesh(baked, true);
+            r.meshes.Add(new MeshSnap { mesh = baked, owned = true,
+                m = w2l * Matrix4x4.TRS(sr.transform.position, sr.transform.rotation, Vector3.one) });
+        }
+
+        // 부품: 충돌체 모양 그대로 상자/캡슐로, 현재 상태 기록, 상태 변화 구독
+        var subs = new List<System.Action>();
+        foreach (var m in tank.GetComponentsInChildren<ModuleDamageController>(true))
+        {
+            int idx = r.mods.Count;
+            r.mods.Add(m);
+            r.initState.Add(m.State);
+            r.shapes.Add(ShapeOf(m, w2l));
+
+            System.Action<ModuleDamageController, ModuleState, ModuleState> h = (who, prev, next) =>
+                r.events.Add(new ModEvent { idx = idx, t = Time.time - r.t0, from = prev, to = next });
+            m.OnStateChanged += h;
+            subs.Add(() => { if (m != null) m.OnStateChanged -= h; });
+        }
+        System.Action onDead = () => r.destroyed = true;
+        mgr.OnTankDestroyed += onDead;
+        subs.Add(() => { if (mgr != null) mgr.OnTankDestroyed -= onDead; });
+        r.unsubscribe = () => { foreach (var u in subs) u(); };
+
+        _rec = r;
+        StartCoroutine(FinishRecord(r));
+    }
+
+    private static ModShape ShapeOf(ModuleDamageController m, Matrix4x4 w2l)
+    {
+        var col = m.GetComponent<Collider>();
+        Matrix4x4 l2w = m.transform.localToWorldMatrix;
+        switch (col)
+        {
+            case BoxCollider b:
+                return new ModShape { valid = true, shape = PrimitiveType.Cube,
+                    m = w2l * l2w * Matrix4x4.TRS(b.center, Quaternion.identity, b.size) };
+            case CapsuleCollider c:
+            {
+                Quaternion axis = c.direction == 0 ? Quaternion.Euler(0f, 0f, 90f)
+                                : c.direction == 2 ? Quaternion.Euler(90f, 0f, 0f) : Quaternion.identity;
+                float h = Mathf.Max(c.height, c.radius * 2f);
+                return new ModShape { valid = true, shape = PrimitiveType.Capsule,
+                    m = w2l * l2w * Matrix4x4.TRS(c.center, axis, new Vector3(c.radius * 2f, h * 0.5f, c.radius * 2f)) };
+            }
+            case SphereCollider s:
+                return new ModShape { valid = true, shape = PrimitiveType.Sphere,
+                    m = w2l * l2w * Matrix4x4.TRS(s.center, Quaternion.identity, Vector3.one * s.radius * 2f) };
+        }
+        return new ModShape { valid = false };
+    }
+
+    private IEnumerator FinishRecord(Record r)
+    {
+        yield return new WaitForSeconds(RecordSeconds);
+        r.unsubscribe?.Invoke();
+        _fragActive = false;
+        if (_rec == r) _rec = null;
+        Show(r);
+    }
+
+    // ════════════════════════════════════════════════════
+    //  재생
+    // ════════════════════════════════════════════════════
+    private CanvasGroup _cg;
+    private RawImage _view;
+    private Text _header, _ammo, _info1, _info2, _result;
+    private readonly List<Text> _eventLines = new List<Text>();
+    private Camera _cam;
+    private RenderTexture _rt;
+    private Transform _stage;
+    private Coroutine _play;
+    private Record _shown;
+    private Material _ghostMat, _lineMat;
+    private readonly List<Material> _tempMats = new List<Material>();
+
+    private void Show(Record r)
+    {
+        if (_play != null) { StopCoroutine(_play); _play = null; }
+        ClearStage();
+        _shown = r;
+        EnsureUi();
+        _play = StartCoroutine(Play(r));
+    }
+
+    private void EnsureUi()
+    {
+        if (_cg != null) return;
+        var ui = Shader.Find("UI/Default");
+        _ghostMat = new Material(ui) { color = GhostColor, renderQueue = 3000 };
+        _lineMat  = new Material(ui) { color = Color.white, renderQueue = 3200 };
+
+        _rt = new RenderTexture(RtWidth, RtHeight, 16) { name = "XRayHitCamRT", antiAliasing = 4 };
+        var camGo = new GameObject("XRayCamera");
+        camGo.transform.SetParent(transform, false);
+        _cam = camGo.AddComponent<Camera>();
+        _cam.clearFlags = CameraClearFlags.SolidColor;
+        _cam.backgroundColor = new Color(0.03f, 0.05f, 0.08f, 1f);
+        _cam.fieldOfView = 34f;
+        _cam.nearClipPlane = 0.05f;
+        _cam.farClipPlane = 80f;
+        _cam.targetTexture = _rt;
+        _cam.depth = -50f;
+        var data = _cam.GetUniversalAdditionalCameraData();
+        if (data != null) { data.renderPostProcessing = false; data.renderShadows = false; }
+        _cam.enabled = false;
+
+        _cg = RuntimeUIKit.CreateCanvas("XRayHitCamCanvas", 900, transform);
+        _cg.blocksRaycasts = false; _cg.interactable = false; _cg.alpha = 0f;
+
+        var win = new GameObject("Window", typeof(RectTransform)).GetComponent<RectTransform>();
+        win.SetParent(_cg.transform, false);
+        win.anchorMin = win.anchorMax = win.pivot = new Vector2(0f, 1f);
+        win.sizeDelta = WindowSize;
+        win.anchoredPosition = WindowPos;
+        var bg = RuntimeUIKit.AddPanel(win, new Color(0.02f, 0.03f, 0.04f, 0.92f), raycast: false);
+        _ = bg;
+        RuntimeUIKit.AddBorder(win, WindowSize, new Color(0.55f, 0.70f, 0.85f, 0.55f), 2f);
+
+        float hw = WindowSize.x * 0.5f, hh = WindowSize.y * 0.5f;
+        _header = Txt(win, "피격 분석", 18, new Color(0.70f, 0.85f, 1f), new Vector2(-hw + 12f + 200f, hh - 18f), new Vector2(400f, 30f), TextAnchor.MiddleLeft, true);
+        _ammo   = Txt(win, "", 15, RuntimeUIKit.Dim, new Vector2(hw - 12f - 150f, hh - 18f), new Vector2(300f, 30f), TextAnchor.MiddleRight);
+
+        var viewGo = new GameObject("View", typeof(RectTransform), typeof(RawImage));
+        viewGo.transform.SetParent(win, false);
+        var vr = viewGo.GetComponent<RectTransform>();
+        vr.anchorMin = vr.anchorMax = vr.pivot = new Vector2(0.5f, 0.5f);
+        vr.sizeDelta = new Vector2(WindowSize.x - 16f, WindowSize.y - 48f);
+        vr.anchoredPosition = new Vector2(0f, -16f);
+        _view = viewGo.GetComponent<RawImage>();
+        _view.texture = _rt;
+        _view.raycastTarget = false;
+
+        // 하단 정보 띠
+        var strip = new GameObject("InfoStrip", typeof(RectTransform), typeof(Image));
+        strip.transform.SetParent(win, false);
+        var sr = strip.GetComponent<RectTransform>();
+        sr.anchorMin = sr.anchorMax = sr.pivot = new Vector2(0.5f, 0.5f);
+        sr.sizeDelta = new Vector2(WindowSize.x - 16f, 58f);
+        sr.anchoredPosition = new Vector2(0f, -hh + 8f + 29f);
+        strip.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.62f);
+        strip.GetComponent<Image>().raycastTarget = false;
+
+        float infoLeft = -hw + 18f;
+        _info1 = Txt(win, "", 16, RuntimeUIKit.Body, new Vector2(infoLeft + 290f, -hh + 8f + 42f), new Vector2(580f, 24f), TextAnchor.MiddleLeft);
+        _info2 = Txt(win, "", 16, RuntimeUIKit.Body, new Vector2(infoLeft + 290f, -hh + 8f + 17f), new Vector2(580f, 24f), TextAnchor.MiddleLeft);
+
+        _result = Txt(win, "", 26, Color.white, new Vector2(0f, hh - 70f), new Vector2(WindowSize.x - 40f, 40f), TextAnchor.MiddleCenter, true);
+
+        for (int i = 0; i < 7; i++)
+            _eventLines.Add(Txt(win, "", 15, Color.white, new Vector2(hw - 18f - 120f, hh - 108f - i * 22f), new Vector2(240f, 22f), TextAnchor.MiddleRight));
+    }
+
+    private static Text Txt(Transform parent, string s, int size, Color c, Vector2 pos, Vector2 box, TextAnchor anchor, bool bold = false)
+    {
+        var t = RuntimeUIKit.AddText(parent, s, size, c, pos, box, anchor, bold);
+        var o = t.gameObject.AddComponent<Outline>();
+        o.effectColor = new Color(0f, 0f, 0f, 0.85f);
+        o.effectDistance = new Vector2(1.2f, -1.2f);
+        return t;
+    }
+
+    // ── 무대 ────────────────────────────────────────────
+    private class ModVis { public Renderer rend; public Material mat; public Color from, to; public float t0 = -1f; }
+
+    private Bounds BuildStage(Record r, List<ModVis> modVis)
+    {
+        _stage = new GameObject("XRayStage").transform;
+        _stage.SetParent(transform, false);
+        _stage.position = StageOrigin;
+
+        bool any = false;
+        var bounds = new Bounds(StageOrigin, Vector3.one);
+        foreach (var ms in r.meshes)
+        {
+            if (ms.mesh == null) continue;
+            var go = new GameObject("Ghost", typeof(MeshFilter), typeof(MeshRenderer));
+            go.transform.SetParent(_stage, false);
+            Place(go.transform, ms.m);
+            go.GetComponent<MeshFilter>().sharedMesh = ms.mesh;
+            var mr = go.GetComponent<MeshRenderer>();
+            var mats = new Material[Mathf.Max(1, ms.mesh.subMeshCount)];
+            for (int i = 0; i < mats.Length; i++) mats[i] = _ghostMat;
+            mr.sharedMaterials = mats;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            if (!any) { bounds = mr.bounds; any = true; } else bounds.Encapsulate(mr.bounds);
+        }
+
+        var ui = Shader.Find("UI/Default");
+        for (int i = 0; i < r.mods.Count; i++)
+        {
+            var sh = r.shapes[i];
+            if (!sh.valid) { modVis.Add(null); continue; }
+            var go = GameObject.CreatePrimitive(sh.shape);
+            go.name = "Module_" + i;
+            var col = go.GetComponent<Collider>();
+            if (col != null) { col.enabled = false; Destroy(col); }
+            go.transform.SetParent(_stage, false);
+            Place(go.transform, sh.m);
+            var mat = new Material(ui) { renderQueue = 3100 };
+            _tempMats.Add(mat);
+            Color c = StateColor(r.initState[i]);
+            mat.color = c;
+            var rend = go.GetComponent<Renderer>();
+            rend.sharedMaterial = mat;
+            rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            modVis.Add(new ModVis { rend = rend, mat = mat, from = c, to = c });
+        }
+        return bounds;
+    }
+
+    private static void Place(Transform t, Matrix4x4 m)
+    {
+        t.localPosition = m.GetColumn(3);
+        t.localRotation = m.rotation;
+        t.localScale    = m.lossyScale;
+    }
+
+    private LineRenderer NewLine(string name, Color c, float width)
+    {
+        var go = new GameObject(name, typeof(LineRenderer));
+        go.transform.SetParent(_stage, false);
+        var lr = go.GetComponent<LineRenderer>();
+        lr.sharedMaterial = _lineMat;
+        lr.useWorldSpace = true;
+        lr.startColor = lr.endColor = c;
+        lr.startWidth = lr.endWidth = width;
+        lr.numCapVertices = 2;
+        lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        lr.receiveShadows = false;
+        lr.positionCount = 0;
+        return lr;
+    }
+
+    private void ClearStage()
+    {
+        if (_stage != null) Destroy(_stage.gameObject);
+        _stage = null;
+        foreach (var m in _tempMats) if (m != null) Destroy(m);
+        _tempMats.Clear();
+        if (_shown != null)
+        {
+            foreach (var ms in _shown.meshes) if (ms.owned && ms.mesh != null) Destroy(ms.mesh);
+            _shown = null;
+        }
+        if (_cam != null) _cam.enabled = false;
+    }
+
+    // ── 타임라인 ────────────────────────────────────────
+    private IEnumerator Play(Record r)
+    {
+        var modVis = new List<ModVis>();
+        Bounds b = BuildStage(r, modVis);
+        Vector3 W(Vector3 local) => StageOrigin + local;
+
+        float R = Mathf.Max(1.5f, b.extents.magnitude);
+        Vector3 center = b.center;
+        Vector3 hitW = W(r.hitL);
+        Vector3 dir = r.dirL.sqrMagnitude > 1e-6f ? r.dirL : Vector3.forward;
+        Vector3 flat = Vector3.ProjectOnPlane(-dir, Vector3.up);
+        if (flat.sqrMagnitude < 1e-4f) flat = Vector3.back;
+        flat.Normalize();
+        Vector3 lookAt = Vector3.Lerp(center, hitW, 0.4f);
+
+        // 선
+        var tracer = NewLine("Tracer", TracerColor, 0.05f);
+        var inner  = NewLine("Interior", TracerColor, 0.04f);
+        var frags = new List<(LineRenderer lr, Vector3 a, Vector3 b)>();
+        if (r.hasBurst)
+        {
+            int n = r.frags.Count, step = Mathf.Max(1, n / 70);
+            for (int i = 0; i < n; i += step)
+            {
+                var f = r.frags[i];
+                var lr = NewLine("Frag", f.hit ? FragHitColor : FragColor, f.hit ? 0.018f : 0.012f);
+                frags.Add((lr, W(f.a), W(f.b)));
+            }
+        }
+        var path = new List<Vector3>();
+        foreach (var p in r.pathL) path.Add(W(p));
+        if (r.hasBurst) path.Add(W(r.burstL));
+
+        // 부품 상태 변화 → 표시 시각 (실제 순서 유지, 동시에 터진 건 조금씩 벌려서)
+        r.events.Sort((x, y) => x.t.CompareTo(y.t));
+        var showAt = new List<float>();
+        float prev = 0f;
+        foreach (var e in r.events)
+        {
+            float t = 1.75f + Mathf.Clamp(e.t, 0f, RecordSeconds) * 1.4f;
+            t = Mathf.Max(t, prev + 0.14f);
+            showAt.Add(t); prev = t;
+        }
+        float resultAt = Mathf.Max(3.2f, prev + 0.45f);
+        float end = resultAt + 2.2f;
+
+        // UI 초기화
+        _header.text = $"피격 분석  ·  {r.tankName}";
+        _ammo.text = r.ammoName;
+        _info1.text = _info2.text = "";
+        _result.text = "";
+        foreach (var l in _eventLines) l.text = "";
+        int nextLine = 0;
+        _cam.enabled = true;
+
+        float time = 0f, fade = 0f;
+        int evi = 0;
+        bool infoShown = false, resultShown = false;
+        while (time < end + 0.4f)
+        {
+            bool paused = PauseMenuUI.IsOpen || Time.timeScale <= 0f;
+            float dt = paused ? 0f : Time.unscaledDeltaTime;
+            time += dt;
+
+            // 창 페이드
+            fade = time < end ? Mathf.MoveTowards(fade, 1f, dt / 0.25f) : Mathf.MoveTowards(fade, 0f, dt / 0.4f);
+            _cg.alpha = fade;
+
+            // 카메라: 포탄이 날아온 쪽에서 비스듬히, 천천히 회전
+            float yaw = 38f + Mathf.Lerp(-10f, 14f, time / end);
+            Vector3 camDir = Quaternion.AngleAxis(yaw, Vector3.up) * flat;
+            _cam.transform.position = lookAt + camDir * R * 2.25f + Vector3.up * R * 0.85f;
+            _cam.transform.rotation = Quaternion.LookRotation(lookAt - _cam.transform.position, Vector3.up);
+
+            // ① 포탄 궤적 (0~0.9초)
+            float k1 = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(time / 0.9f));
+            Vector3 from = hitW - dir * R * 1.4f;
+            tracer.positionCount = 2;
+            tracer.SetPosition(0, from);
+            tracer.SetPosition(1, Vector3.Lerp(from, hitW, k1));
+
+            // ② 장갑 정보 (0.9초)
+            if (!infoShown && time >= 0.9f)
+            {
+                infoShown = true;
+                _info1.text = $"{ZoneKo(r.zone)}   장갑 {r.baseMm:0}mm  ·  입사각 {r.angle:0}°";
+                _info2.text = $"유효 장갑 {r.effMm:0}mm  /  관통력 {r.penMm:0}mm   →   <color=#ffb040><b>관통</b></color>";
+            }
+
+            // ③ 내부 경로 (0.9~1.5초) → ④ 파편 (1.5~2.0초)
+            float k2 = Mathf.Clamp01((time - 0.9f) / 0.6f);
+            DrawPartial(inner, path, k2);
+            float k3 = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((time - 1.5f) / 0.5f));
+            foreach (var f in frags)
+            {
+                f.lr.positionCount = k3 > 0f ? 2 : 0;
+                if (k3 > 0f) { f.lr.SetPosition(0, f.a); f.lr.SetPosition(1, Vector3.Lerp(f.a, f.b, k3)); }
+            }
+
+            // ⑤ 부품 상태 변화
+            while (evi < r.events.Count && time >= showAt[evi])
+            {
+                var e = r.events[evi];
+                var v = e.idx < modVis.Count ? modVis[e.idx] : null;
+                if (v != null) { v.from = Color.white; v.to = StateColor(e.to); v.t0 = time; }
+                if (e.to != ModuleState.Healthy && nextLine < _eventLines.Count)
+                {
+                    var line = _eventLines[nextLine++];
+                    line.text = $"{ModuleKo(r.mods[e.idx])}  —  {StateWord(r.mods[e.idx], e.to)}";
+                    line.color = e.to == ModuleState.Destroyed ? new Color(1f, 0.45f, 0.40f) : new Color(1f, 0.85f, 0.35f);
+                }
+                evi++;
+            }
+            foreach (var v in modVis)
+            {
+                if (v == null || v.t0 < 0f) continue;
+                v.mat.color = Color.Lerp(v.from, v.to, Mathf.Clamp01((time - v.t0) / 0.35f));
+            }
+
+            // ⑥ 결과
+            if (!resultShown && time >= resultAt)
+            {
+                resultShown = true;
+                bool kill;
+                _result.text = ResultText(r, out kill);
+                _result.color = kill ? new Color(1f, 0.38f, 0.32f) : new Color(1f, 0.80f, 0.35f);
+            }
+            yield return null;
+        }
+
+        _cg.alpha = 0f;
+        ClearStage();
+        _play = null;
+    }
+
+    private static void DrawPartial(LineRenderer lr, List<Vector3> pts, float k)
+    {
+        if (pts.Count < 2 || k <= 0f) { lr.positionCount = 0; return; }
+        float total = 0f;
+        for (int i = 1; i < pts.Count; i++) total += Vector3.Distance(pts[i - 1], pts[i]);
+        float want = total * k;
+        var outPts = new List<Vector3> { pts[0] };
+        for (int i = 1; i < pts.Count; i++)
+        {
+            float seg = Vector3.Distance(pts[i - 1], pts[i]);
+            if (want <= seg) { outPts.Add(Vector3.Lerp(pts[i - 1], pts[i], seg > 1e-5f ? want / seg : 1f)); break; }
+            want -= seg;
+            outPts.Add(pts[i]);
+        }
+        lr.positionCount = outPts.Count;
+        lr.SetPositions(outPts.ToArray());
+    }
+
+    // ── 문구 ────────────────────────────────────────────
+    private static Color StateColor(ModuleState s)
+        => s == ModuleState.Destroyed ? DeadColor : s == ModuleState.Damaged ? DamagedColor : HealthyColor;
+
+    private static bool IsCrew(ModuleDamageController m)
+        => m.Type == ModuleType.Gunner || m.Type == ModuleType.Driver || m.Type == ModuleType.Loader
+        || m.Type == ModuleType.Commander || m.Type == ModuleType.MachineGunner;
+
+    private static string ModuleKo(ModuleDamageController m)
+    {
+        string n = m.name;
+        if (n.Contains("Track"))  return n.Contains("Left") ? "좌측 궤도" : n.Contains("Right") ? "우측 궤도" : "궤도";
+        if (n.Contains("Breech")) return "포 폐쇄기";
+        if (n.Contains("Fuel"))   return n.Contains("Left") ? "좌측 연료탱크" : n.Contains("Right") ? "우측 연료탱크" : "연료탱크";
+        switch (m.Type)
+        {
+            case ModuleType.Engine:        return "엔진";
+            case ModuleType.Transmission:  return "변속기";
+            case ModuleType.Track:         return "궤도";
+            case ModuleType.Gun:           return "주포";
+            case ModuleType.Breech:        return "포 폐쇄기";
+            case ModuleType.Loader:        return "탄약수";
+            case ModuleType.Gunner:        return "포수";
+            case ModuleType.Driver:        return "조종수";
+            case ModuleType.Commander:     return "전차장";
+            case ModuleType.MachineGunner: return "기관총 사수";
+            case ModuleType.Ammo:          return "탄약고";
+            case ModuleType.FuelTank:      return "연료탱크";
+        }
+        return n;
+    }
+
+    private static string StateWord(ModuleDamageController m, ModuleState s)
+        => IsCrew(m) ? (s == ModuleState.Destroyed ? "전사" : "부상") : (s == ModuleState.Destroyed ? "파괴" : "손상");
+
+    private static string ResultText(Record r, out bool kill)
+    {
+        bool ammo = false, anyDead = false, anyHurt = false;
+        foreach (var e in r.events)
+        {
+            if (e.to == ModuleState.Destroyed) { anyDead = true; if (r.mods[e.idx].Type == ModuleType.Ammo) ammo = true; }
+            if (e.to == ModuleState.Damaged) anyHurt = true;
+        }
+        bool crewAlive = false, hasCrew = false;
+        for (int i = 0; i < r.mods.Count; i++)
+        {
+            if (!IsCrew(r.mods[i])) continue;
+            hasCrew = true;
+            var final = r.initState[i];
+            foreach (var e in r.events) if (e.idx == i) final = e.to;
+            if (final != ModuleState.Destroyed) crewAlive = true;
+        }
+
+        kill = r.destroyed;
+        if (r.destroyed)
+            return ammo ? "격파  —  탄약고 유폭" : (hasCrew && !crewAlive) ? "격파  —  승무원 전멸" : "격파";
+        if (anyDead) return "관통  —  부품 파괴";
+        if (anyHurt) return "관통  —  피해 발생";
+        return "관통  —  유효 피해 없음";
+    }
+
+    /// <summary>"Front_Upper_Hull" → "차체 전면 상부"</summary>
+    private static string ZoneKo(string zone)
+    {
+        if (string.IsNullOrEmpty(zone)) return "장갑";
+        switch (zone)
+        {
+            case "Front_Driver_Hatch":     return "차체 전면 · 조종수 해치";
+            case "Front_Machine_Gun_Hole": return "차체 전면 · 기관총 마운트";
+            case "Lower_Hull":             return "차체 하면";
+            case "Upper_Hull":             return "차체 상면";
+            case "Upper_Turret":           return "포탑 상면";
+        }
+        string part = zone.Contains("Turret") ? "포탑" : zone.Contains("Hull") ? "차체" : "";
+        string face = zone.Contains("Front") ? "전면" : zone.Contains("Rear") ? "후면"
+                    : zone.Contains("Left") ? "좌측면" : zone.Contains("Right") ? "우측면" : "";
+        string level = zone.Contains("Upper") ? "상부" : zone.Contains("Middle") ? "중앙" : zone.Contains("Lower") ? "하부" : "";
+        if (zone.Contains("Front") && zone.Contains("Left"))  level += "(좌)";
+        if (zone.Contains("Front") && zone.Contains("Right")) level += "(우)";
+        string s = $"{part} {face} {level}".Trim();
+        while (s.Contains("  ")) s = s.Replace("  ", " ");
+        return string.IsNullOrEmpty(s) ? zone : s;
+    }
+
+    private void OnDestroy()
+    {
+        if (_rec != null && _rec.unsubscribe != null) { _rec.unsubscribe(); _rec = null; }
+        _fragActive = false;
+        ClearStage();
+        if (_rt != null) { _rt.Release(); Destroy(_rt); }
+        if (_ghostMat != null) Destroy(_ghostMat);
+        if (_lineMat != null) Destroy(_lineMat);
+        if (_inst == this) _inst = null;
+    }
+}

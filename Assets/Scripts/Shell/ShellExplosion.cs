@@ -115,6 +115,7 @@ public class ShellExplosion
 
                         rayHits++;
                         done = true;
+                        if (XRayHitCam.FragmentsWanted) XRayHitCam.NotifyFragmentRay(start, hit.point, true);
 
                         if (debug)
                             Debug.DrawLine(start, hit.point, Color.red, debugTime);
@@ -129,6 +130,7 @@ public class ShellExplosion
                 {
                     rayBlocked++;
                     done = true;
+                    if (XRayHitCam.FragmentsWanted) XRayHitCam.NotifyFragmentRay(start, hit.point, false);
 
                     if (debug)
                         Debug.DrawLine(start, hit.point, Color.blue, debugTime);

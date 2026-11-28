@@ -68,6 +68,15 @@ public class AmmoRackEffects : TankEffectsManager
         TriggerAmmoRackFailure();
 
     }
+    /// <summary>디버그·시연용: 확률 무시하고 즉시 탄약고 유폭 → 격파 처리 (GunnerController의 0번 키)</summary>
+    public void ForceAmmoExplosion()
+    {
+        if (ammoEventTriggered) return;
+        ammoEventTriggered = true;
+        TriggerAmmoExplosion();
+        if (moduleMgr != null) moduleMgr.NotifyAmmoExplosion();
+    }
+
     private void TriggerAmmoRackFailure()
     {
         if (ammoEventTriggered) return;

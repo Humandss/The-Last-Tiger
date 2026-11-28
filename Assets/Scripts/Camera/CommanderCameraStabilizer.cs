@@ -1,0 +1,50 @@
+using UnityEngine;
+
+/// <summary>
+/// 전차장 카메라 떨림 방지.
+///
+/// 카메라를 해치(큐폴라)처럼 포탑 회전축에서 떨어진 곳에 달면, 포수가 목표를 추적하며 포탑을 매 프레임
+/// 조금씩 고쳐 돌리는 미세한 흔들림이 "지렛대"처럼 커져 카메라 위치가 좌우로 덜덜 떨린다.
+/// 이 컴포넌트는 카메라 '위치'만 차체(hull) 기준 좌표에서 부드럽게 따라가게 한다.
+///  - 전차가 달리는 움직임은 차체 기준이라 그대로 즉시 따라감 (지연 없음)
+///  - 포탑 회전으로 생기는 위치 변화만 smoothTime만큼 부드럽게
+///  - 회전(시선·흔들림·반동)은 건드리지 않음
+/// GameFlowBootstrap이 게임 씬의 전차장 카메라에 자동으로 붙인다.
+/// </summary>
+[DefaultExecutionOrder(9000)]   // 카메라·포탑이 다 움직인 뒤, 1인칭 몸(10000)보다는 먼저
+public class CommanderCameraStabilizer : MonoBehaviour
+{
+    [SerializeField] private float smoothTime = 0.07f;      // 클수록 부드럽지만 포탑을 크게 돌릴 때 살짝 늦게 따라옴
+    [SerializeField] private float snapDistance = 1.5f;     // 이보다 크게 벌어지면(리셋·순간이동) 바로 맞춤
+
+    private Transform _hull;
+    private Vector3 _localOffset;        // 부모 기준 카메라 원래 위치
+    private Vector3 _smoothed, _vel;     // 차체 기준 좌표
+    private bool _init;
+
+    private void Start()
+    {
+        _localOffset = transform.localPosition;
+        var gunner = FindAnyObjectByType<GunnerController>();
+        _hull = gunner != null && gunner.HullTransform != null ? gunner.HullTransform : transform.root;
+    }
+
+    private void LateUpdate()
+    {
+        if (_hull == null || transform.parent == null) return;
+
+        Vector3 targetWorld = transform.parent.TransformPoint(_localOffset);
+        Vector3 targetLocal = _hull.InverseTransformPoint(targetWorld);
+
+        if (!_init || (targetLocal - _smoothed).sqrMagnitude > snapDistance * snapDistance)
+        {
+            _smoothed = targetLocal; _vel = Vector3.zero; _init = true;
+        }
+        else
+        {
+            _smoothed = Vector3.SmoothDamp(_smoothed, targetLocal, ref _vel, smoothTime, Mathf.Infinity, Time.deltaTime);
+        }
+
+        transform.position = _hull.TransformPoint(_smoothed);
+    }
+}

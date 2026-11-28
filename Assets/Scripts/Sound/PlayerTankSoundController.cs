@@ -119,7 +119,7 @@ public class PlayerTankSoundController : SoundController
     private bool engineDestroyed = false;
 
     // 화자별 음성 큐 — busy 중 들어온 요청을 순서대로 재생
-    private struct QueuedVoice { public AudioClip clip; public float volume; public CrewSubtitleCue cue; public string speaker; }
+    private struct QueuedVoice { public AudioClip clip; public float volume; public CrewSubtitleCue cue; public string speaker; public string subSpeaker, subLine; }
     private readonly Dictionary<string, Queue<QueuedVoice>> voiceQueues = new Dictionary<string, Queue<QueuedVoice>>();
     private readonly Dictionary<string, Coroutine> voiceQueueRoutines = new Dictionary<string, Coroutine>();
 
@@ -655,6 +655,24 @@ public class PlayerTankSoundController : SoundController
         yield return PlayAndWait(driverReadyClip, CrewSubtitleCue.DriverReady);
         yield return PlayAndWait(gunnerReadyClip, CrewSubtitleCue.GunnerReady);
         yield return PlayAndWait(loaderReadyClip, CrewSubtitleCue.LoaderReady);
+        StartupDone = true;
+    }
+
+    /// <summary>시작할 때 "전투 준비 완료" 대사들이 모두 끝났는지</summary>
+    public bool StartupDone { get; private set; }
+
+    /// <summary>"전투 준비 완료" 대사가 끝난 뒤(+간격) 실행. 이미 끝났으면 간격만 두고 실행</summary>
+    public void RunAfterStartup(System.Action action, float gap = 0.6f)
+    {
+        if (action == null) return;
+        StartCoroutine(RunAfterStartupRoutine(action, gap));
+    }
+
+    private IEnumerator RunAfterStartupRoutine(System.Action action, float gap)
+    {
+        yield return new WaitUntil(() => StartupDone);
+        if (gap > 0f) yield return new WaitForSeconds(gap);
+        action();
     }
 
     private IEnumerator PlayAndWait(AudioClip clip, CrewSubtitleCue cue = CrewSubtitleCue.None)
@@ -704,6 +722,19 @@ public class PlayerTankSoundController : SoundController
         voiceQueueRoutines[speaker] = StartCoroutine(ProcessVoiceQueue(speaker));
     }
 
+    /// <summary>
+    /// 자막을 직접 정해 무전 효과로 재생 (같은 상황에 대사가 여러 개라 큐 고정 자막을 못 쓰는 경우).
+    /// queueKey가 같은 대사끼리는 순서대로 재생된다.
+    /// </summary>
+    public void PlayCrewLineWithRadio(AudioClip clip, string subSpeaker, string subLine, string queueKey, float voiceVolume = 1f)
+    {
+        if (_crewSilenced || clip == null) return;
+        if (!voiceQueues.ContainsKey(queueKey)) voiceQueues[queueKey] = new Queue<QueuedVoice>();
+        voiceQueues[queueKey].Enqueue(new QueuedVoice { clip = clip, volume = voiceVolume, cue = CrewSubtitleCue.None, speaker = queueKey, subSpeaker = subSpeaker, subLine = subLine });
+        if (voiceQueueRoutines.ContainsKey(queueKey) && voiceQueueRoutines[queueKey] != null) return;
+        voiceQueueRoutines[queueKey] = StartCoroutine(ProcessVoiceQueue(queueKey));
+    }
+
     private IEnumerator ProcessVoiceQueue(string speaker)
     {
         if (!voiceQueues.ContainsKey(speaker)) yield break;
@@ -712,7 +743,7 @@ public class PlayerTankSoundController : SoundController
         while (queue.Count > 0)
         {
             var entry = queue.Dequeue();
-            yield return PlayCrewVoiceWithRadioRoutine(entry.clip, entry.volume, 0f, entry.cue, entry.speaker);
+            yield return PlayCrewVoiceWithRadioRoutine(entry.clip, entry.volume, 0f, entry.cue, entry.speaker, entry.subSpeaker, entry.subLine);
         }
 
         if (voiceQueueRoutines.ContainsKey(speaker))
@@ -771,7 +802,8 @@ public class PlayerTankSoundController : SoundController
         return clips[UnityEngine.Random.Range(0, clips.Length)];
     }
 
-    private IEnumerator PlayCrewVoiceWithRadioRoutine(AudioClip voiceClip, float voiceVolume, float extraGapAfter, CrewSubtitleCue cue, string speaker = null)
+    private IEnumerator PlayCrewVoiceWithRadioRoutine(AudioClip voiceClip, float voiceVolume, float extraGapAfter, CrewSubtitleCue cue, string speaker = null,
+                                                      string subSpeaker = null, string subLine = null)
     {
         if (voiceClip == null) yield break;
 
@@ -790,7 +822,11 @@ public class PlayerTankSoundController : SoundController
         if (crewVoiceStartDelay > 0f)
             yield return new WaitForSeconds(crewVoiceStartDelay);
 
-        ShowSubtitle(cue, voiceClip.length);
+        if (subLine != null)
+        {
+            if (useCrewSubtitles) CrewSubtitleOverlay.GetOrCreate()?.ShowLineNow(subSpeaker ?? "", subLine, Mathf.Max(1.2f, voiceClip.length));
+        }
+        else ShowSubtitle(cue, voiceClip.length);
 
         if (radioSource != null)
             radioSource.PlayOneShot(voiceClip, voiceVolume);

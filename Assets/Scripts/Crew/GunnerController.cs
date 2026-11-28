@@ -43,6 +43,14 @@ public class GunnerController : TankGunner, ITankGunner
     [SerializeField] private Transform trackingTarget;
     private Transform designatedTarget;
     [SerializeField] private float velSmoothing = 12f;
+    [Tooltip("추적 조준점 부드럽게 (클수록 빨리 따라감). 조준점이 튀어 포탑·카메라가 떨리는 것을 막음")]
+    [SerializeField] private float aimPointSmoothing = 10f;
+    private Rigidbody _trackRb;          // 추적 대상의 물리 속도 (있으면 위치 차분 대신 사용 — 물리 스텝 때문에 생기는 속도 튐 방지)
+    private Vector3 _aimSmoothed;
+    private bool _hasAimSmoothed;
+    private const float VelWindow = 0.1f;   // 위치 차분으로 속도를 잴 때 최소 시간 간격 (프레임마다 재면 물리 스텝 때문에 0/2배로 튐)
+    private float _velSampleTime;
+    private Vector3 _velRaw;
     [SerializeField] private int leadIterations = 4;
     [SerializeField] private float maxLeadTime = 6f;
     private Vector3 _prevTargetPos;
@@ -94,6 +102,10 @@ public class GunnerController : TankGunner, ITankGunner
                     Debug.Log("[Designator] no hit");
                 }
             }
+
+            // 시연용 치트: 지정(추적)한 적 전차를 0번 키로 즉시 격파
+            if (Input.GetKeyDown(KeyCode.Alpha0) || Input.GetKeyDown(KeyCode.Keypad0))
+                DebugDestroyTarget();
         }
 
         if (IsGunnerDead())
@@ -239,6 +251,23 @@ public class GunnerController : TankGunner, ITankGunner
                Mathf.Abs(Mathf.DeltaAngle(nextPitch, 0f)) < 0.5f;
     }
 
+    private void DebugDestroyTarget()
+    {
+        Transform t = trackingTarget != null ? trackingTarget : designatedTarget;
+        if (t == null) { Debug.Log("[Cheat] 0: 지정된 표적 없음 (휠 클릭으로 적 전차 지정)"); return; }
+
+        var mgr = t.GetComponentInParent<ModuleManager>();
+        if (mgr == null || mgr.transform.IsChildOf(transform) || transform.IsChildOf(mgr.transform))
+        { Debug.Log($"[Cheat] 0: {t.name} 은(는) 격파할 수 있는 적 전차가 아님"); return; }
+
+        var ammo = mgr.GetComponentInChildren<AmmoRackEffects>(true);
+        if (ammo != null) ammo.ForceAmmoExplosion();
+        else mgr.NotifyAmmoExplosion();
+        Debug.LogWarning($"[Cheat] 0: {mgr.name} 즉시 격파");
+
+        CeaseAction();
+    }
+
     public void CeaseAction()
     {
         isAiming = false;
@@ -327,6 +356,8 @@ public class GunnerController : TankGunner, ITankGunner
         isAiming = false;
         _hasPrevTarget = false;
         _targetVelSmoothed = Vector3.zero;
+        _trackRb = trackingTarget.GetComponentInParent<Rigidbody>();
+        _hasAimSmoothed = false;
 
         Debug.Log($"[Gunner] Tracking start: {trackingTarget.name}");
     }
@@ -345,7 +376,11 @@ public class GunnerController : TankGunner, ITankGunner
         Vector3 vel = EstimateTargetVelocity(dt);
         Vector3 predicted = PredictFutureAimPointIterative(trackingTarget.position, vel);
 
-        AimAtWorldPoint(predicted);
+        // 조준점 부드럽게: 남은 미세한 튐이 포탑(→ 해치 카메라)으로 전달되지 않게
+        if (!_hasAimSmoothed) { _aimSmoothed = predicted; _hasAimSmoothed = true; }
+        else _aimSmoothed = Vector3.Lerp(_aimSmoothed, predicted, 1f - Mathf.Exp(-aimPointSmoothing * Mathf.Max(1e-5f, dt)));
+
+        AimAtWorldPoint(_aimSmoothed);
         ApplyFcsToWorldPoint();
     }
 
@@ -356,16 +391,32 @@ public class GunnerController : TankGunner, ITankGunner
         Vector3 cur = trackingTarget.position;
         Vector3 rawVel;
 
-        if (!_hasPrevTarget)
+        if (_trackRb != null && !_trackRb.isKinematic)
+        {
+            // 물리 속도는 프레임마다 일정 → 화면 프레임과 물리 스텝이 어긋나 생기는 0/2배 속도 튐이 없음
+            rawVel = _trackRb.velocity;
+            _prevTargetPos = cur;
+            _hasPrevTarget = true;
+        }
+        else if (!_hasPrevTarget)
         {
             _prevTargetPos = cur;
+            _velSampleTime = Time.time;
+            _velRaw = Vector3.zero;
             _hasPrevTarget = true;
             rawVel = Vector3.zero;
         }
         else
         {
-            rawVel = (cur - _prevTargetPos) / dt;
-            _prevTargetPos = cur;
+            // 0.1초 이상 모아서 평균 속도로 (짧은 간격의 들쭉날쭉한 이동량 무시)
+            float elapsed = Time.time - _velSampleTime;
+            if (elapsed >= VelWindow)
+            {
+                _velRaw = (cur - _prevTargetPos) / elapsed;
+                _prevTargetPos = cur;
+                _velSampleTime = Time.time;
+            }
+            rawVel = _velRaw;
         }
 
         float a = 1f - Mathf.Exp(-velSmoothing * dt);
@@ -506,6 +557,10 @@ public class GunnerController : TankGunner, ITankGunner
     }
 
     public float CurrentRangeMeters => rangeMeters;
+    // HUD용 (방위창 표적 표시, 포탑 시계)
+    public Transform HullTransform => hull;
+    public Transform TurretTransform => turretYaw;
+    public Transform DesignatedTarget => trackingTarget != null ? trackingTarget : designatedTarget;
     public float MaxRangeMeters => maxAimDistance;
     public float MinRangeMeters => 5f;
 }

@@ -48,6 +48,14 @@ public class RangeBarAutoSetup : MonoBehaviour
 
     private float pixelsPerMeter;
 
+    // 조준경식 표시: 장전된 탄 이름, 장전 진행 막대, 100m 단위(hm) 보조 숫자
+    private Text ammoText;
+    private Text ammoSubText;
+    private Image reloadFill;
+    private Text hmText;
+    private LoaderController loaderRef;
+    private string lastAmmoKey = "";
+
     private void Awake()
     {
         if (gunner == null)
@@ -95,9 +103,13 @@ public class RangeBarAutoSetup : MonoBehaviour
         p.y = tapeY;
         tapeRect.anchoredPosition = p;
 
+        int meters = Mathf.RoundToInt(current);
         if (rangeText != null)
-            rangeText.text = $"{current:0} m";
+            rangeText.text = meters >= 1000 ? $"{meters / 1000} {meters % 1000:000} m" : $"{meters} m";
+        if (hmText != null)
+            hmText.text = $"{current / 100f:0.#} hm";
 
+        if (UpdateAmmo()) lastActivityTime = Time.unscaledTime;   // 탄이 바뀌면 잠깐 보이게
         UpdateAutoFade(current);
     }
 
@@ -107,10 +119,11 @@ public class RangeBarAutoSetup : MonoBehaviour
         pixelsPerMeter = Mathf.Max(0.0001f, pixelsPer100m / 100f);
 
         RectTransform root = GetOrCreateRect(transform, "RangeBarRoot");
-        root.anchorMin = new Vector2(1f, 1f);
-        root.anchorMax = new Vector2(1f, 1f);
-        root.pivot = new Vector2(1f, 1f);
-        root.anchoredPosition = new Vector2(-rightOffset, -topOffset);
+        // 화면 오른쪽 세로 가운데 (위 탄 정보 칸 ≈ 아래 거리 값 높이라 묶음 전체가 가운데에 옴)
+        root.anchorMin = new Vector2(1f, 0.5f);
+        root.anchorMax = new Vector2(1f, 0.5f);
+        root.pivot = new Vector2(1f, 0.5f);
+        root.anchoredPosition = new Vector2(-Mathf.Max(rightOffset, 14f), 0f);
         root.sizeDelta = new Vector2(tapeWidth + 30f, tapeHeight + 56f);
 
         RectTransform viewport = GetOrCreateRect(root, "Viewport");
@@ -121,7 +134,7 @@ public class RangeBarAutoSetup : MonoBehaviour
         viewport.sizeDelta = new Vector2(tapeWidth, tapeHeight);
 
         Image bg = GetOrAdd<Image>(viewport.gameObject);
-        bg.color = backgroundColor;
+        bg.color = HudArt.Panel;   // 게임 UI와 같은 남색 패널
         bg.raycastTarget = false;
 
         RectMask2D mask = viewport.GetComponent<RectMask2D>();
@@ -147,6 +160,7 @@ public class RangeBarAutoSetup : MonoBehaviour
         BuildLabels(strip, texWidth, texHeight);
         BuildCenterMarker(root, tapeWidth, tapeHeight);
         BuildRangeValue(root, tapeHeight);
+        BuildSightDecor(root, viewport, tapeWidth, tapeHeight);
 
         tapeImage = tape;
         tapeRect = strip;
@@ -215,7 +229,7 @@ public class RangeBarAutoSetup : MonoBehaviour
         generatedTapeTexture.SetPixels(pixels);
 
         int spineX = Mathf.RoundToInt(width * 0.88f);
-        DrawVerticalLine(generatedTapeTexture, spineX, 0, height, new Color(1f, 1f, 1f, 0.25f));
+        DrawVerticalLine(generatedTapeTexture, spineX, 0, height, new Color(0.79f, 0.65f, 0.23f, 0.45f));
 
         float start = minRange;
         float end = maxRange;
@@ -227,8 +241,9 @@ public class RangeBarAutoSetup : MonoBehaviour
             int y = Mathf.RoundToInt((r - start) * pixelsPerMeter);
             bool major = Mathf.Abs(Mathf.Repeat(r, majorTickStep)) < 0.001f || Mathf.Abs(Mathf.Repeat(r, majorTickStep) - majorTickStep) < 0.001f;
 
-            int tickLen = major ? Mathf.RoundToInt(width * 0.55f) : Mathf.RoundToInt(width * 0.30f);
-            Color c = major ? majorTickColor : minorTickColor;
+            bool label = Mathf.Abs(Mathf.Repeat(r + 0.001f, 200f)) < 0.01f;   // 200m마다 숫자
+            int tickLen = label ? Mathf.RoundToInt(width * 0.50f) : major ? Mathf.RoundToInt(width * 0.34f) : Mathf.RoundToInt(width * 0.16f);
+            Color c = label ? HudArt.Gold : major ? new Color(0.91f, 0.89f, 0.84f, 0.85f) : new Color(0.91f, 0.89f, 0.84f, 0.40f);
             DrawHorizontalLine(generatedTapeTexture, y, Mathf.Max(0, spineX - tickLen), spineX, c);
         }
 
@@ -251,8 +266,8 @@ public class RangeBarAutoSetup : MonoBehaviour
         Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         if (font == null) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
 
-        float firstLabel = Mathf.Ceil(minRange / majorTickStep) * majorTickStep;
-        for (float r = firstLabel; r <= maxRange + 0.001f; r += majorTickStep)
+        float firstLabel = Mathf.Ceil(minRange / 200f) * 200f;
+        for (float r = firstLabel; r <= maxRange + 0.001f; r += 200f)
         {
             int y = Mathf.RoundToInt((r - minRange) * pixelsPerMeter);
 
@@ -263,18 +278,19 @@ public class RangeBarAutoSetup : MonoBehaviour
             rect.anchorMin = new Vector2(0f, 0f);
             rect.anchorMax = new Vector2(0f, 0f);
             rect.pivot = new Vector2(1f, 0.5f);
-            rect.anchoredPosition = new Vector2(texWidth * 0.28f, y);
-            rect.sizeDelta = new Vector2(texWidth * 0.24f, 20f);
+            rect.anchoredPosition = new Vector2(texWidth * 0.30f, y);
+            rect.sizeDelta = new Vector2(texWidth * 0.26f, 20f);
 
+            bool thousand = Mathf.Abs(Mathf.Repeat(r + 0.001f, 1000f)) < 0.01f;
             Text txt = go.GetComponent<Text>();
-            txt.text = $"{r:0}";
+            txt.text = $"{r / 100f:0}";
             txt.font = font;
-            txt.fontSize = 14;
-            txt.fontStyle = FontStyle.Normal;
+            txt.fontSize = thousand ? 17 : 14;
+            txt.fontStyle = thousand ? FontStyle.Bold : FontStyle.Normal;
             txt.alignment = TextAnchor.MiddleRight;
             txt.horizontalOverflow = HorizontalWrapMode.Overflow;
             txt.verticalOverflow = VerticalWrapMode.Overflow;
-            txt.color = textColor;
+            txt.color = thousand ? HudArt.Gold : HudArt.Ink;
             txt.raycastTarget = false;
 
             Outline ol = go.AddComponent<Outline>();
@@ -293,7 +309,7 @@ public class RangeBarAutoSetup : MonoBehaviour
         marker.sizeDelta = new Vector2(width, 2f);
 
         Image img = GetOrAdd<Image>(marker.gameObject);
-        img.color = centerMarkerColor;
+        img.color = new Color(0.89f, 0.76f, 0.35f, 0.9f);
         img.raycastTarget = false;
     }
 
@@ -303,19 +319,83 @@ public class RangeBarAutoSetup : MonoBehaviour
         value.anchorMin = new Vector2(1f, 0.5f);
         value.anchorMax = new Vector2(1f, 0.5f);
         value.pivot = new Vector2(1f, 1f);
-        value.anchoredPosition = new Vector2(0f, -(barHeight * 0.5f) - 8f);
-        value.sizeDelta = new Vector2(120f, 28f);
+        value.anchoredPosition = new Vector2(0f, -(barHeight * 0.5f) - 6f);
+        value.sizeDelta = new Vector2(tapeWidth, 30f);
 
         Text txt = GetOrAdd<Text>(value.gameObject);
         txt.alignment = TextAnchor.MiddleCenter;
         txt.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        txt.fontSize = 20;
+        txt.fontSize = 22;
         txt.fontStyle = FontStyle.Bold;
-        txt.color = textColor;
+        txt.color = HudArt.Gold;
         txt.raycastTarget = false;
         txt.text = $"{minRange:0} m";
 
         rangeText = txt;
+    }
+
+    /// <summary>테두리, 가운데 지시 삼각형, 위쪽 탄 정보(이름·종류·장전 막대), 아래쪽 hm 숫자</summary>
+    private void BuildSightDecor(RectTransform root, RectTransform viewport, float width, float height)
+    {
+        if (root.Find("SightDecor") != null) return;
+        var decor = GetOrCreateRect(root, "SightDecor");
+        decor.anchorMin = decor.anchorMax = decor.pivot = new Vector2(1f, 0.5f);
+        decor.anchoredPosition = Vector2.zero;
+        decor.sizeDelta = new Vector2(width, height);
+
+        HudArt.Frame(viewport, HudArt.GoldDim, HudArt.Gold, 10f);
+
+        // 가운데 지시 삼각형 (테이프 왼쪽 바깥에서 안쪽을 가리킴)
+        var tri = HudArt.Img(decor, "Pointer", HudArt.TriangleUp(), HudArt.Gold, new Vector2(0f, 0.5f), new Vector2(-8f, 0f), new Vector2(14f, 12f));
+        tri.rectTransform.localEulerAngles = new Vector3(0f, 0f, -90f);
+
+        // 위쪽 탄 정보
+        var head = HudArt.Rect(decor, "AmmoPanel", new Vector2(0.5f, 1f), new Vector2(0.5f, 0f), new Vector2(0f, 6f), new Vector2(width, 46f));
+        var headBg = head.gameObject.AddComponent<Image>();
+        headBg.color = HudArt.Panel; headBg.raycastTarget = false;
+        HudArt.Frame(head, HudArt.GoldDim, HudArt.Gold, 8f);
+        ammoText    = HudArt.Label(head, "", 16, HudArt.Gold, new Vector2(0.5f, 1f), new Vector2(0f, -13f), new Vector2(width, 20f), bold: true);
+        ammoSubText = HudArt.Label(head, "", 12, HudArt.InkDim, new Vector2(0.5f, 0f), new Vector2(0f, 14f), new Vector2(width, 16f));
+        var barBg = HudArt.Img(head, "ReloadBg", null, new Color(1f, 1f, 1f, 0.12f), new Vector2(0.5f, 0f), new Vector2(0f, 4f), new Vector2(width - 16f, 3f));
+        reloadFill = HudArt.Img(barBg.transform, "ReloadFill", null, HudArt.Gold, new Vector2(0f, 0.5f), Vector2.zero, new Vector2(width - 16f, 3f));
+        reloadFill.rectTransform.pivot = new Vector2(0f, 0.5f);
+
+        // 아래쪽 hm 보조 숫자 (거리 값 아래)
+        hmText = HudArt.Label(decor, "", 12, HudArt.InkDim, new Vector2(0.5f, 0f), new Vector2(0f, -48f), new Vector2(width, 16f));
+    }
+
+    /// <summary>장전된 탄 표시 갱신. 상태가 바뀌었으면 true</summary>
+    private bool UpdateAmmo()
+    {
+        if (ammoText == null) return false;
+        if (loaderRef == null)
+            foreach (var l in FindObjectsByType<LoaderController>(FindObjectsSortMode.None))
+                if (!l.IsAI) { loaderRef = l; break; }
+        if (loaderRef == null) { ammoText.text = ""; ammoSubText.text = ""; return false; }
+
+        ShellData shell = loaderRef.GetLoadedShell();
+        bool loading = loaderRef.GetIsLoading();
+        string key;
+        if (shell != null && !loading)
+        {
+            ammoText.text = shell.shellName;
+            ammoText.color = HudArt.Gold;
+            ammoSubText.text = shell.type == AmmoType.HE ? "고폭탄  ·  장전 완료" : "철갑탄  ·  장전 완료";
+            reloadFill.rectTransform.sizeDelta = new Vector2(((RectTransform)reloadFill.transform.parent).sizeDelta.x, 3f);
+            key = "L" + shell.shellName;
+        }
+        else
+        {
+            float k = loading ? Mathf.Clamp01(loaderRef.GetLoading01()) : 0f;
+            ammoText.text = loading ? "장전 중" : "미장전";
+            ammoText.color = HudArt.Ink;
+            ammoSubText.text = loading ? $"{loaderRef.GetReloadSecondsRemaining():0.0}초" : "1 철갑  ·  2 고폭";
+            reloadFill.rectTransform.sizeDelta = new Vector2(((RectTransform)reloadFill.transform.parent).sizeDelta.x * k, 3f);
+            key = loading ? "R" : "E";
+        }
+        bool changed = key != lastAmmoKey;
+        lastAmmoKey = key;
+        return changed || loading;
     }
 
     private static void DrawVerticalLine(Texture2D tex, int x, int yStart, int yLen, Color color)

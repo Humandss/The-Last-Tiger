@@ -5487,12 +5487,12 @@ Transform:
   m_GameObject: {fileID: 635153561}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: -0.497, y: 3.07694, z: -0.6837523}
+  m_LocalPosition: {x: -0.497, y: 1.305, z: -0.611}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 1762431796}
-  m_Father: {fileID: 711577501}
+  m_Father: {fileID: 3974867960145884146}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!114 &635153563
 MonoBehaviour:
@@ -6124,7 +6124,6 @@ Transform:
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 3974867960145884146}
-  - {fileID: 635153562}
   m_Father: {fileID: 152308380}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &725951666
@@ -14462,6 +14461,7 @@ MonoBehaviour:
   tracking: 0
   trackingTarget: {fileID: 0}
   velSmoothing: 12
+  aimPointSmoothing: 10
   leadIterations: 4
   maxLeadTime: 6
 --- !u!4 &1644377949
@@ -21834,6 +21834,7 @@ Transform:
   - {fileID: 792932911802802576}
   - {fileID: 673119839}
   - {fileID: 828724182}
+  - {fileID: 635153562}
   m_Father: {fileID: 711577501}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!33 &3991765031522938781

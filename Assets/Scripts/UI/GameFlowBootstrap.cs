@@ -35,6 +35,28 @@ public static class GameFlowBootstrap
             new GameObject("PauseMenu").AddComponent<PauseMenuUI>();
             Debug.Log($"[GameFlow] 일시정지 메뉴 생성 ({reason})");
         }
+        // 전차장 카메라 떨림 방지 (해치 위치에서 포탑 추적 시 덜덜 떨리는 것)
+        if (Object.FindObjectOfType<MissionManager>() != null)
+        {
+            var cc = Object.FindObjectOfType<CameraController>();
+            if (cc != null && cc.Cam != null && cc.Cam.GetComponent<CommanderCameraStabilizer>() == null)
+                cc.Cam.gameObject.AddComponent<CommanderCameraStabilizer>();
+        }
+
+        // 1인칭 전차장 몸 (해치에 팔 걸침, 확대 시 쌍안경)
+        if (Object.FindObjectOfType<MissionManager>() != null &&
+            Object.FindObjectOfType<FirstPersonCommanderBody>() == null)
+            new GameObject("FirstPersonCommanderBody").AddComponent<FirstPersonCommanderBody>();
+
+        // 우리 부품이 적 포탄에 손상되면 전차장 피격 대사
+        if (Object.FindObjectOfType<MissionManager>() != null &&
+            Object.FindObjectOfType<HitDamageVoiceWatcher>() == null)
+            new GameObject("HitDamageVoice").AddComponent<HitDamageVoiceWatcher>();
+
+        // 왼쪽 아래 전차 상태 계기(TankStatusHUD)는 사용자 요청으로 끔 — 다시 쓰려면 아래 주석 해제
+        // if (Object.FindObjectOfType<MissionManager>() != null &&
+        //     Object.FindObjectOfType<TankStatusHUD>() == null)
+        //     new GameObject("TankStatusHUD").AddComponent<TankStatusHUD>();
     }
 
     public static void QuitGame()

@@ -14,6 +14,30 @@ using UnityEngine.UI;
 /// </summary>
 public class MapSceneUI : MonoBehaviour
 {
+    /// <summary>true면 브리핑 대신 엔딩 에필로그를 재생 (작전 완료 후 MissionManager가 켜고 지도 씬을 불러옴)</summary>
+    public static bool EpilogueMode;
+
+    /// <summary>true면 브리핑 대신 패배(방어선 돌파) 장면을 재생 (우리 전차가 격파되면 PlayerDeathHandler가 켬)</summary>
+    public static bool DefeatMode;
+
+    /// <summary>우리 전차 격파 후 호출: 지도 씬에서 "방어선 돌파" 장면 재생. 지도 씬이 빌드에 없으면 false.</summary>
+    public static bool PlayDefeat()
+    {
+        if (!Application.CanStreamedLevelBeLoaded("MapScene")) return false;
+        DefeatMode = true;
+        SceneManager.LoadScene("MapScene");
+        return true;
+    }
+
+    /// <summary>작전 완료 후 호출: 지도 씬에서 에필로그 재생. 지도 씬이 빌드에 없으면 false.</summary>
+    public static bool PlayEpilogue()
+    {
+        if (!Application.CanStreamedLevelBeLoaded("MapScene")) return false;
+        EpilogueMode = true;
+        SceneManager.LoadScene("MapScene");
+        return true;
+    }
+
     [Header("씬")]
     [SerializeField] private string briefingSceneName = "BriefingScene";
     [SerializeField] private string titleSceneName    = "TitleScene";
@@ -60,15 +84,22 @@ public class MapSceneUI : MonoBehaviour
 
     // 해안선 (단순화)
     private static readonly float[][] CoastBalticS = { new[]{54.3f,10.9f}, new[]{54.1f,12.1f}, new[]{53.95f,14.2f}, new[]{54.2f,15.6f}, new[]{54.6f,17.0f}, new[]{54.4f,18.6f}, new[]{54.65f,19.7f}, new[]{54.9f,20.5f}, new[]{55.7f,21.1f}, new[]{56.5f,21.0f}, new[]{57.4f,21.6f}, new[]{57.75f,22.6f}, new[]{57.0f,23.8f}, new[]{57.1f,24.3f}, new[]{58.0f,24.4f}, new[]{58.4f,24.5f}, new[]{59.0f,23.5f}, new[]{59.4f,24.7f}, new[]{59.5f,26.5f}, new[]{59.45f,28.0f}, new[]{59.9f,29.0f}, new[]{59.94f,30.25f} };
-    private static readonly float[][] CoastFinland = { new[]{59.94f,30.25f}, new[]{60.2f,29.5f}, new[]{60.7f,28.7f}, new[]{60.5f,27.2f}, new[]{60.2f,25.6f}, new[]{60.1f,24.9f}, new[]{59.9f,23.4f}, new[]{60.2f,22.2f}, new[]{60.9f,21.5f} };
-    private static readonly float[][] CoastSweden  = { new[]{55.4f,12.9f}, new[]{56.0f,14.5f}, new[]{56.2f,15.6f}, new[]{57.3f,16.5f}, new[]{58.4f,16.8f}, new[]{59.3f,18.1f}, new[]{60.2f,18.4f}, new[]{60.9f,17.3f} };
+    private static readonly float[][] CoastFinland = { new[]{59.94f,30.25f}, new[]{60.2f,29.5f}, new[]{60.7f,28.7f}, new[]{60.5f,27.2f}, new[]{60.2f,25.6f}, new[]{60.1f,24.9f}, new[]{59.9f,23.4f}, new[]{60.2f,22.2f}, new[]{60.9f,21.5f}, new[]{61.70f,21.45f} };
+    private static readonly float[][] CoastSweden  = { new[]{55.4f,12.9f}, new[]{56.0f,14.5f}, new[]{56.2f,15.6f}, new[]{57.3f,16.5f}, new[]{58.4f,16.8f}, new[]{59.3f,18.1f}, new[]{60.2f,18.4f}, new[]{60.9f,17.3f}, new[]{61.70f,17.20f} };
+    // 노르웨이 남·서해안 (오슬로 피오르 → 크리스티안산 → 스타방에르 → 베르겐 → 지도 위쪽 끝)
+    private static readonly float[][] CoastNorway  = { new[]{59.00f,11.15f}, new[]{59.40f,10.55f}, new[]{58.95f,9.80f}, new[]{58.40f,8.75f}, new[]{58.05f,7.80f}, new[]{58.00f,6.90f}, new[]{58.45f,5.75f}, new[]{58.95f,5.60f}, new[]{59.60f,5.30f}, new[]{60.40f,5.10f}, new[]{61.00f,4.95f}, new[]{61.60f,5.00f} };
+    // 스웨덴 서·남해안 (노르웨이 국경 → 예테보리 → 말뫼 → 동해안 시작점)
+    private static readonly float[][] CoastSwedenW = { new[]{59.00f,11.15f}, new[]{58.30f,11.40f}, new[]{57.70f,11.85f}, new[]{57.00f,12.25f}, new[]{56.60f,12.85f}, new[]{56.05f,12.60f}, new[]{55.60f,12.95f}, new[]{55.40f,12.90f} };
+    // 덴마크 섬 (셸란 · 퓐)
+    private static readonly float[][] CoastZealand = { new[]{56.10f,12.30f}, new[]{55.70f,12.60f}, new[]{55.25f,12.40f}, new[]{55.00f,12.10f}, new[]{55.15f,11.30f}, new[]{55.55f,10.95f}, new[]{55.95f,11.50f}, new[]{56.10f,12.30f} };
+    private static readonly float[][] CoastFunen   = { new[]{55.60f,10.60f}, new[]{55.30f,10.95f}, new[]{55.00f,10.75f}, new[]{55.10f,10.10f}, new[]{55.50f,10.05f}, new[]{55.60f,10.60f} };   // 지도 축척상 유틀란트 해안과 안 겹치게 살짝 동쪽
     private static readonly float[][] CoastBlackN  = { new[]{43.5f,28.6f}, new[]{44.2f,28.65f}, new[]{45.2f,29.7f}, new[]{46.0f,30.3f}, new[]{46.5f,30.75f}, new[]{46.6f,31.5f}, new[]{46.3f,32.3f}, new[]{46.1f,33.6f}, new[]{45.4f,32.7f}, new[]{45.1f,33.3f}, new[]{44.6f,33.5f}, new[]{44.4f,34.2f}, new[]{44.9f,35.4f}, new[]{45.35f,36.5f}, new[]{45.0f,36.8f}, new[]{44.7f,37.8f}, new[]{44.1f,39.1f}, new[]{43.6f,39.7f} };
     private static readonly float[][] CoastAzov    = { new[]{45.35f,36.5f}, new[]{45.5f,35.4f}, new[]{46.15f,34.8f}, new[]{46.7f,35.5f}, new[]{46.75f,36.8f}, new[]{47.1f,37.6f}, new[]{47.2f,38.9f}, new[]{46.7f,38.3f}, new[]{46.0f,38.0f}, new[]{45.3f,37.3f}, new[]{45.0f,36.8f} };
 
     private static readonly float[][] CoastNorthSea = { new[]{50.10f,1.60f}, new[]{51.00f,2.40f}, new[]{51.40f,3.50f}, new[]{52.40f,4.60f}, new[]{53.40f,5.00f}, new[]{53.40f,6.90f}, new[]{53.60f,8.20f}, new[]{53.90f,8.70f}, new[]{54.90f,8.30f}, new[]{55.60f,8.10f}, new[]{56.70f,8.20f}, new[]{57.60f,10.00f}, new[]{57.00f,10.40f}, new[]{56.50f,10.30f}, new[]{55.60f,9.80f}, new[]{54.80f,9.90f}, new[]{54.30f,10.90f} };
     private static readonly float[][] CoastAdriatic = { new[]{43.60f,13.50f}, new[]{44.40f,12.30f}, new[]{45.40f,12.30f}, new[]{45.65f,13.75f}, new[]{45.30f,14.40f}, new[]{44.10f,15.20f}, new[]{43.50f,16.40f} };
 
-    // 1939년 국경 (전쟁 직전 기준, 지도 축척에 맞춘 대략적인 선)
+    // 나라 경계 (1939년 개전 직전 기준, 지도 축척에 맞춘 대략적인 선) — 검은 실선
     private static readonly float[][][] Borders1939 =
     {
         // 폴란드–소련 (리가 조약선): 루마니아 접경 → 즈브루치강 → 프리퍄트 습지 → 민스크 서쪽 → 드비나강
@@ -108,20 +139,70 @@ public class MapSceneUI : MonoBehaviour
         new[]{ new[]{47.95f,24.85f}, new[]{47.95f,23.90f}, new[]{48.05f,23.00f}, new[]{47.40f,22.00f}, new[]{46.70f,21.30f}, new[]{46.15f,20.70f},
                new[]{45.80f,20.30f}, new[]{45.30f,21.10f}, new[]{44.80f,21.40f}, new[]{44.60f,22.50f}, new[]{44.00f,22.90f}, new[]{43.75f,24.00f},
                new[]{43.65f,25.00f}, new[]{43.90f,26.00f}, new[]{44.10f,27.30f}, new[]{43.75f,28.58f} },
+        // ── 그 밖의 나라 경계 (헝가리·슬로바키아·유고슬라비아·서유럽·북유럽) ──
+        // 독일(보헤미아·모라비아)–슬로바키아
+        new[]{ new[]{49.62f,18.85f}, new[]{49.40f,18.30f}, new[]{49.00f,17.80f}, new[]{48.60f,17.10f}, new[]{48.12f,17.05f} },
+        // 슬로바키아–헝가리 (다뉴브강 → 동쪽)
+        new[]{ new[]{48.12f,17.05f}, new[]{47.85f,17.70f}, new[]{47.75f,18.30f}, new[]{47.95f,18.85f}, new[]{48.15f,19.60f}, new[]{48.35f,20.40f},
+               new[]{48.55f,21.10f}, new[]{48.75f,21.80f}, new[]{49.10f,22.45f} },
+        // 독일(오스트리아)–헝가리
+        new[]{ new[]{48.12f,17.05f}, new[]{47.75f,16.90f}, new[]{47.45f,16.55f}, new[]{47.05f,16.45f}, new[]{46.87f,16.11f} },
+        // 헝가리–유고슬라비아 (드라바강)
+        new[]{ new[]{46.87f,16.11f}, new[]{46.50f,16.60f}, new[]{46.15f,17.40f}, new[]{45.85f,18.20f}, new[]{45.90f,18.90f}, new[]{46.15f,19.70f}, new[]{46.15f,20.70f} },
+        // 독일(오스트리아)–유고슬라비아
+        new[]{ new[]{46.87f,16.11f}, new[]{46.65f,15.60f}, new[]{46.60f,14.80f}, new[]{46.48f,13.70f} },
+        // 이탈리아–유고슬라비아
+        new[]{ new[]{46.48f,13.70f}, new[]{46.10f,13.60f}, new[]{45.70f,13.90f}, new[]{45.35f,14.35f} },
+        // 유고슬라비아–불가리아
+        new[]{ new[]{44.20f,22.68f}, new[]{43.85f,22.40f}, new[]{43.50f,22.55f} },
+        // 독일(오스트리아)–이탈리아
+        new[]{ new[]{46.48f,13.70f}, new[]{46.65f,12.40f}, new[]{47.00f,12.20f}, new[]{46.95f,11.10f}, new[]{46.62f,10.45f} },
+        // 스위스–독일(오스트리아 포함)
+        new[]{ new[]{46.62f,10.45f}, new[]{46.90f,10.45f}, new[]{47.05f,9.60f}, new[]{47.50f,9.60f}, new[]{47.65f,9.20f}, new[]{47.55f,8.50f}, new[]{47.58f,7.60f} },
+        // 스위스–이탈리아
+        new[]{ new[]{46.62f,10.45f}, new[]{46.40f,9.40f}, new[]{46.00f,8.90f}, new[]{46.05f,8.10f}, new[]{45.90f,7.00f} },
+        // 스위스–프랑스
+        new[]{ new[]{47.58f,7.60f}, new[]{47.30f,7.00f}, new[]{46.90f,6.45f}, new[]{46.40f,6.10f}, new[]{46.10f,6.80f}, new[]{45.90f,7.00f} },
+        // 이탈리아–프랑스
+        new[]{ new[]{45.90f,7.00f}, new[]{45.10f,6.70f}, new[]{44.40f,6.95f}, new[]{43.80f,7.50f} },
+        // 독일–프랑스
+        new[]{ new[]{47.58f,7.60f}, new[]{48.30f,7.75f}, new[]{48.97f,8.20f}, new[]{49.15f,7.00f}, new[]{49.45f,6.37f} },
+        // 독일–룩셈부르크–벨기에–네덜란드
+        new[]{ new[]{49.45f,6.37f}, new[]{49.80f,6.50f}, new[]{50.10f,6.10f}, new[]{50.35f,6.40f}, new[]{50.75f,6.02f}, new[]{51.10f,6.05f},
+               new[]{51.50f,6.20f}, new[]{51.85f,6.10f}, new[]{52.20f,6.80f}, new[]{52.45f,7.00f}, new[]{52.85f,7.05f}, new[]{53.30f,7.20f} },
+        // 프랑스–룩셈부르크·벨기에
+        new[]{ new[]{49.45f,6.37f}, new[]{49.50f,5.50f}, new[]{49.80f,4.85f}, new[]{50.05f,4.20f}, new[]{50.40f,4.10f}, new[]{50.80f,3.20f}, new[]{51.08f,2.55f} },
+        // 벨기에–룩셈부르크
+        new[]{ new[]{50.10f,6.10f}, new[]{49.85f,5.80f}, new[]{49.55f,5.85f} },
+        // 벨기에–네덜란드
+        new[]{ new[]{50.75f,6.02f}, new[]{51.20f,5.80f}, new[]{51.30f,5.10f}, new[]{51.45f,4.40f}, new[]{51.35f,3.40f} },
+        // 독일–덴마크
+        new[]{ new[]{54.80f,8.65f}, new[]{54.85f,9.40f}, new[]{54.80f,9.95f} },
+        // 노르웨이–스웨덴
+        new[]{ new[]{59.00f,11.40f}, new[]{59.60f,11.80f}, new[]{60.20f,12.50f}, new[]{60.90f,12.30f}, new[]{61.70f,12.20f} },
     };
 
     // 나라 이름 (1944년 당시 상황)
-    private struct Country { public string name, note; public float lat, lon; }
+    private struct Country { public string name, note; public float lat, lon; public int size; }   // size 0 = 기본(20), 작은 나라는 작게
     private static readonly Country[] StratCountries =
     {
         new Country { name = "폴란드",     note = "독일 점령",   lat = 52.0f,  lon = 19.6f },
         new Country { name = "리투아니아", note = "독일 점령",   lat = 55.75f, lon = 24.6f },   // 쾨니히스베르크와 안 겹치게
-        new Country { name = "라트비아",   note = "독일 점령",   lat = 56.55f, lon = 26.4f },   // 리가와 안 겹치게
+        new Country { name = "라트비아",   note = "독일 점령",   lat = 56.90f, lon = 26.6f },   // 리가·벨라루스 구역 상자 위쪽 선과 안 겹치게
         new Country { name = "에스토니아", note = "독일 점령",   lat = 58.75f, lon = 25.8f },
         new Country { name = "루마니아",   note = "추축국",      lat = 45.9f,  lon = 24.8f },
         new Country { name = "헝가리",     note = "추축국",      lat = 46.9f,  lon = 19.9f },
         new Country { name = "핀란드",     note = "추축 협력",   lat = 60.70f, lon = 25.4f },
         new Country { name = "스웨덴",     note = "중립",        lat = 59.9f,  lon = 15.0f },
+        new Country { name = "노르웨이",   note = "독일 점령",   lat = 60.3f,  lon = 8.6f },
+        new Country { name = "덴마크",     note = "독일 점령",   lat = 56.2f,  lon = 9.0f, size = 15 },
+        new Country { name = "네덜란드",   note = "독일 점령",   lat = 52.25f, lon = 5.6f, size = 15 },
+        new Country { name = "벨기에",     note = "독일 점령",   lat = 50.8f,  lon = 4.95f, size = 15 },
+        new Country { name = "프랑스",     note = "독일 점령",   lat = 47.6f,  lon = 3.6f },
+        new Country { name = "스위스",     note = "중립",        lat = 46.8f,  lon = 8.0f, size = 16 },
+        new Country { name = "이탈리아",   note = "전장",        lat = 44.9f,  lon = 10.6f },
+        new Country { name = "슬로바키아", note = "추축국",      lat = 48.95f, lon = 19.45f, size = 18 },
+        new Country { name = "유고슬라비아", note = "독일 점령", lat = 44.4f,  lon = 18.6f },
     };
 
     private struct SCity { public string name; public float lat, lon; }
@@ -155,7 +236,7 @@ public class MapSceneUI : MonoBehaviour
     private static readonly Color German  = new Color(0.16f, 0.27f, 0.58f);
     private static readonly Color Soviet  = new Color(0.70f, 0.15f, 0.11f);
     private static readonly Color Gold    = new Color(0.85f, 0.72f, 0.20f);
-    private static readonly Color BorderInk = new Color(0.30f, 0.25f, 0.19f, 0.65f);   // 1939년 국경 점선
+    private static readonly Color BorderInk = new Color(0.07f, 0.06f, 0.05f, 0.85f);   // 나라 경계 (검은 실선)
 
     // ── 데이터 ──
     private struct City { public string name, note; public float lat, lon; public bool major; }
@@ -210,13 +291,15 @@ public class MapSceneUI : MonoBehaviour
         new Unit { group = "unitsSoviet", name = "제2벨라루스 전선군",  echelon = "XXXXX", lat = 54.16f, lon = 31.50f, soviet = true },
         new Unit { group = "unitsSoviet", name = "제1벨라루스 전선군",  echelon = "XXXXX", lat = 52.85f, lon = 31.25f, soviet = true },
         // 독일군 (중부집단군)
-        new Unit { group = "unitsGerman", name = "제3기갑군",           echelon = "XXXX",  lat = 55.78f, lon = 29.20f },
+        new Unit { group = "unitsGerman", name = "제3기갑군",           echelon = "XXXX",  lat = 55.98f, lon = 28.60f },   // 제1발트 화살표·전선과 안 겹치게 북서쪽
         new Unit { group = "u53", name = "제53군단",            echelon = "XXX",   lat = 55.50f, lon = 30.10f },
         new Unit { group = "unitsGerman", name = "제4군",               echelon = "XXXX",  lat = 53.62f, lon = 29.90f },
         new Unit { group = "unitsGerman", name = "제9군",               echelon = "XXXX",  lat = 52.72f, lon = 29.55f },
         new Unit { group = "unitsGerman", name = "제2군",               echelon = "XXXX",  lat = 52.28f, lon = 27.60f },
         new Unit { group = "u5pz", name = "제5기갑사단",         echelon = "XX",    lat = 54.45f, lon = 28.30f },
-        new Unit { group = "u5kg", name = "제5기갑사단 전투단",  echelon = "XX",    lat = 53.74f, lon = 26.55f },
+        new Unit { group = "ePz6", name = "제6기갑사단",         echelon = "XX",    lat = 54.92f, lon = 22.90f },   // 에필로그 전용: 빌뉴스 구출
+        new Unit { group = "eRemnants", name = "제4군 잔존 병력", echelon = "",     lat = 53.90f, lon = 28.30f },   // 패배 장면 전용: 소규모 돌파
+        new Unit { group = "u5kg", name = "제5기갑사단 전투단",  echelon = "XX",    lat = 53.74f, lon = 26.20f },   // 전선 안쪽
     };
 
     private class BattlePoint
@@ -258,7 +341,7 @@ public class MapSceneUI : MonoBehaviour
                 "도시 동쪽에 남아 있던 독일 제4군 등 약 10만 명이 포위되었고,",
                 "이 포위망은 7월 중순까지 소탕되었다." } },
         new BattlePoint { shortName = "최후의 방패", title = "작전명 : 최후의 방패", date = "1944. 7. 12", place = "민스크 서쪽",
-            lat = 54.00f, lon = 26.55f, playable = true, labelSide = 2, lines = new[] {
+            lat = 54.00f, lon = 26.15f, playable = true, labelSide = 2, lines = new[] {   // 7월 4·12일 전선 안쪽
                 "제5기갑사단 — 전력 대부분 상실.",
                 "남은 병력으로 전투단(Kampfgruppe)을 편성해 임시 방어선을 구축한다.",
                 "후퇴하는 아군을 위해 시간을 벌어야 한다." } },
@@ -277,6 +360,7 @@ public class MapSceneUI : MonoBehaviour
     private bool    _storyMode = true, _stepNext, _skipAll;
     private int  _selected = -1;
     private bool _busy = true;
+    private bool _inEpilogue;
     private Sprite _ring, _disc;
     private Texture2D _paperTex;
 
@@ -288,8 +372,24 @@ public class MapSceneUI : MonoBehaviour
     private Coroutine _typeRoutine;
 
     // ─────────────────────────────────────────────────────
+    /// <summary>에디터 메뉴 "Tools ▸ Title ▸ Preview Ending"이 남기는 표시 (Play 시작 시 정적 변수가 초기화되므로 PlayerPrefs 사용)</summary>
+    public const string PreviewEndingKey = "TLT_PreviewEnding";
+    public const string PreviewDefeatKey = "TLT_PreviewDefeat";
+
     private void Awake()
     {
+#if UNITY_EDITOR
+        if (PlayerPrefs.GetInt(PreviewEndingKey, 0) == 1)
+        {
+            PlayerPrefs.DeleteKey(PreviewEndingKey);
+            EpilogueMode = true;
+        }
+        if (PlayerPrefs.GetInt(PreviewDefeatKey, 0) == 1)
+        {
+            PlayerPrefs.DeleteKey(PreviewDefeatKey);
+            DefeatMode = true;
+        }
+#endif
         Time.timeScale = 1f;
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
@@ -325,6 +425,8 @@ public class MapSceneUI : MonoBehaviour
     private class Step
     {
         public string title, meta, body;
+        public string speaker;                   // 비우면 narrationSpeaker("지휘본부")
+        public string voicePath;                 // 비우면 Map/briefing_XX
         public string[] subs = new string[0];    // 지휘본부 자막 (한 줄씩)
         public int voice;                        // Resources/Map/briefing_XX
         public bool strategic;                   // 동부전선 전체 지도 단계 (끝나면 벨라루스로 확대)
@@ -335,6 +437,8 @@ public class MapSceneUI : MonoBehaviour
         public string[] reveal = new string[0];
         public int[] markers = new int[0];
         public float hold = 6f;
+        public Vector4? front;                   // 에필로그·패배: 이 단계의 전선 (북·중·남 진행률, 추가 서쪽 이동). 1 넘으면 7월 4일 선보다 더 서쪽
+        public string frontDate;
     }
 
     /// <summary>부대 표지 움직임: 위치 이동(lat/lon) 그리고/또는 흐려짐(fade, 포위·소멸 표현)</summary>
@@ -379,7 +483,7 @@ public class MapSceneUI : MonoBehaviour
                     "1944년 6월, 동부전선. 전선은 발트해에서 흑해까지 이어져 있다.",
                     "그 한가운데, 벨라루스를 지키는 것이 중부집단군이다." } },
             new Step { title = "중부집단군의 돌출부", meta = "1944년 6월 · 벨라루스",
-                lat = 53.9f, lon = 27.65f, zoom = 1f, reveal = new[] { "front22", "unitsGerman" },
+                lat = 53.9f, lon = 27.65f, zoom = 1f, reveal = new[] { "frontLive", "unitsGerman", "u53" },   // 제53군단도 처음부터 비텝스크에 (갑자기 나타나지 않게)
                 subs = new[] {
                     "1944년 6월, 벨라루스. 중부집단군은 비텝스크에서 보브루이스크까지 이어진 돌출부를 지키고 있다.",
                     "북쪽부터 제3기갑군, 제4군, 제9군, 제2군이 전선을 맡고 있다." } },
@@ -404,7 +508,7 @@ public class MapSceneUI : MonoBehaviour
                     "7월 3일, 민스크 함락.",
                     "도시 동쪽에서 제4군 등 약 10만 명이 포위되었다." }, "pocketMinsk"),
             new Step { title = "중부집단군 붕괴", meta = "1944. 7. 4",
-                lat = 53.9f, lon = 27.65f, zoom = 1f, reveal = new[] { "front04" },
+                lat = 53.9f, lon = 27.65f, zoom = 1f,
                 subs = new[] {
                     "불과 2주도 안 되어 전선은 250km 넘게 밀려났다.",
                     "중부집단군은 사실상 무너졌다." } },
@@ -415,22 +519,26 @@ public class MapSceneUI : MonoBehaviour
         // 부대 움직임 (단계 번호: 0 동부전선, 1 돌출부, 2 작전 개시, 3 비텝스크, 4 드네프르, 5 보브루이스크,
         //                        6 보리소프, 7 민스크, 8 붕괴, 9 최후의 방패)
         list[2].moves.AddRange(new[] {      // 소련 4개 전선군 전진
-            M("제1발트 전선군",     55.98f, 30.05f, 2.0f), M("제3벨라루스 전선군", 54.98f, 30.85f, 2.2f),
+            M("제1발트 전선군",     55.98f, 30.05f, 2.0f), M("제3벨라루스 전선군", 54.85f, 31.05f, 2.2f),   // 비텝스크 이름과 안 겹치게 조금 남동쪽
             M("제2벨라루스 전선군", 53.98f, 31.00f, 2.4f), M("제1벨라루스 전선군", 52.95f, 30.70f, 2.6f) });
         list[3].moves.Add(F("제53군단", 0.18f, 4.0f));                 // 비텝스크 포위 → 소멸
+        list[3].moves.Add(M("제3기갑군", 56.00f, 27.95f, 1.5f, 3.5f));  // 비텝스크 북쪽이 뚫리며 서쪽으로 (전선 안쪽 유지)
         list[4].moves.AddRange(new[] {      // 제4군 후퇴, 제5근위전차군이 오르샤 북쪽 돌파구로 투입
-            M("제4군", 53.72f, 29.30f, 2.0f), M("제5근위전차군", 54.78f, 30.15f, 2.6f, 3.5f) });
+            M("제4군", 53.72f, 29.05f, 2.0f), M("제5근위전차군", 54.78f, 30.15f, 2.6f, 3.5f) });
         list[5].moves.Add(F("제9군", 0.30f, 3.5f));                   // 보브루이스크 포위
+        list[5].moves.Add(M("제2군", 52.45f, 26.60f, 1.5f, 3.5f));      // 남쪽 전선과 함께 물러남
         list[6].moves.AddRange(new[] {      // 보리소프로 돌진 → 제5기갑사단이 막아서다 보리소프 함락과 함께 서쪽으로 후퇴
-            M("제5근위전차군", 54.62f, 29.05f, 1.8f), M("제5기갑사단", 54.40f, 27.75f, 5.2f, 2.8f) });
+            M("제5근위전차군", 54.62f, 29.05f, 1.8f), M("제5기갑사단", 54.40f, 27.75f, 5.2f, 2.8f),
+            M("제3기갑군", 55.80f, 27.25f, 2.0f, 3.5f) });                 // 북쪽 전선과 함께 물러남
         list[7].moves.AddRange(new[] {      // 제4군, 민스크 동쪽 포위망에 갇힘
-            M("제4군", 53.98f, 28.85f, 1.5f), F("제4군", 0.28f, 4.5f),
-            M("제5기갑사단", 54.40f, 27.05f, 3.0f, 3.0f) });            // 제5기갑사단, 민스크 북서쪽으로 후퇴
+            M("제4군", 53.66f, 28.30f, 1.5f), F("제4군", 0.28f, 4.5f),   // 민스크 동쪽 포위망 안 (포위망 글자 아래)
+            M("제2군", 52.50f, 25.95f, 2.0f, 3.5f),                     // 남쪽 전선과 함께 물러남
+            M("제5기갑사단", 54.42f, 26.40f, 3.0f, 3.0f) });            // 제5기갑사단, 민스크 북서쪽으로 후퇴
         list[8].moves.AddRange(new[] {      // 소련군 전진, 남은 독일군 후퇴
-            M("제3기갑군", 55.55f, 27.10f, 1.5f, 3.5f), M("제2군", 52.45f, 26.20f, 1.5f, 3.5f), M("제9군", 52.85f, 27.20f, 1.5f, 3.5f),
+            M("제3기갑군", 55.55f, 27.10f, 1.5f, 3.5f), M("제2군", 52.50f, 25.70f, 1.5f, 3.5f), M("제9군", 52.85f, 27.20f, 1.5f, 3.5f),
             M("제1발트 전선군",     55.95f, 28.60f, 2.0f, 3.5f), M("제3벨라루스 전선군", 54.80f, 28.40f, 2.0f, 3.5f),
             M("제5근위전차군",      54.45f, 27.95f, 2.2f, 3.5f), M("제2벨라루스 전선군", 53.95f, 29.60f, 2.2f, 3.5f),
-            M("제5기갑사단",        54.50f, 26.30f, 1.5f, 3.5f),
+            M("제5기갑사단",        54.50f, 26.05f, 1.5f, 3.5f),
             M("제1벨라루스 전선군", 52.60f, 28.90f, 2.4f, 3.5f) });
         list[9].moves.AddRange(new[] {      // 제5기갑사단, 서쪽으로 빠져나와 전투단으로
             M("제5기갑사단", 53.85f, 26.55f, 0.8f, 2.6f), F("제5기갑사단", 0f, 3.0f, 0.8f) });
@@ -459,6 +567,20 @@ public class MapSceneUI : MonoBehaviour
         _departBtn.SetActive(false);
         SetZoom(1f, MapCenterGeo());
 
+        if (DefeatMode)
+        {
+            DefeatMode = false;
+            EpilogueMode = false;
+            yield return RunEpilogue(defeat: true);
+            yield break;
+        }
+        if (EpilogueMode)
+        {
+            EpilogueMode = false;
+            yield return RunEpilogue();
+            yield break;
+        }
+
         var story = BuildStory();
         _story = story;
         bool strategicFirst = story.Count > 0 && story[0].strategic;
@@ -480,10 +602,11 @@ public class MapSceneUI : MonoBehaviour
                 if (ShowStamps && hl.stamp != null && _unitRt.ContainsKey(hl.unit) && _unitRt[hl.unit].Find("Stamp") == null)
                     MakeStamp(hl.unit, hl.stamp, hl.cross);
 
-        // 건너뛰었거나 끝났으면 전부 그려진 상태로 (전체는 차분하게, 우리 전투단·7월 4일 전선만 진하게)
-        foreach (var g in _groups.Values) SetRevealed(g, 1f);
+        SetFrontStage(FrontStages.Length - 1, instant: _skipAll);
+        // 건너뛰었거나 끝났으면 전부 그려진 상태로 (전체는 차분하게, 우리 전투단·현재 전선만 진하게)
+        foreach (var kv in _groups) SetRevealed(kv.Value, IsEpilogueGroup(kv.Key) ? 0f : 1f);
         foreach (var kv in _groupCg)
-            kv.Value.alpha = kv.Key == "u5kg" || kv.Key == "front04" ? 1f : 0.55f;
+            kv.Value.alpha = kv.Key == "u5kg" || kv.Key == "frontLive" ? 1f : 0.55f;
         foreach (var p in _points) if (p.marker.localScale.x < 0.5f) StartCoroutine(Pop(p.marker));
 
         // 자유 선택: 전체 지도로 물러난 뒤 출격 가능 지점 선택
@@ -493,10 +616,229 @@ public class MapSceneUI : MonoBehaviour
         Select(_points.FindIndex(p => p.playable));
     }
 
+    private static bool IsEpilogueGroup(string key) => key.Length > 1 && key[0] == 'e' && char.IsUpper(key[1]);
+
+    // ── 엔딩 에필로그 ────────────────────────────────────
+    /// <summary>
+    /// 브리핑이 끝난 상태의 지도에서 시작해, 전투단의 철수·재정비와 다음 작전(빌뉴스 방면 출동) 명령을 단계별로 보여준다.
+    /// 끝나면 로고·다음 작전 예고·감사 문구 → 타이틀.
+    /// </summary>
+    private IEnumerator RunEpilogue(bool defeat = false)
+    {
+        // 브리핑 최종 상태로 즉시 세팅
+        _story = BuildStory();
+        foreach (var st in _story) foreach (var mv in st.moves) FinishMove(mv);
+        SetFrontStage(FrontStages.Length - 1, instant: true);
+        foreach (var kv in _groups) SetRevealed(kv.Value, IsEpilogueGroup(kv.Key) ? 0f : 1f);
+        foreach (var kv in _groupCg) { kv.Value.alpha = 0.45f; if (!IsEpilogueGroup(kv.Key)) _shown.Add(kv.Key); }
+        // 엔딩에서는 "최후의 방패" 작전 지점 표시를 처음부터 숨김 (전투단 표지와 겹침). 패배는 돌파 때 지움
+        foreach (var p in _points) p.marker.localScale = (p.playable && !defeat) ? Vector3.zero : Vector3.one;
+        _strat.gameObject.SetActive(false);
+        _stratCg.alpha = 0f;
+        _mapCg.alpha = 1f;
+        SetZoom(1f, MapCenterGeo());
+
+        yield return FadeRoot(0f, 1f, 1.0f);
+
+        _inEpilogue = true;
+        _inDefeat = defeat;
+        var epi = defeat ? BuildDefeat() : BuildEpilogue();
+        if (defeat)   // 돌파 화살표가 지나갈 때 "최후의 방패" 작전 지점 표시를 지움
+            foreach (var p in _points) if (p.playable) StartCoroutine(ShrinkMarker(p.marker, 2.2f, 1.2f));
+        for (int i = 0; i < epi.Count && !_skipAll; i++)
+            yield return RunStep(epi[i], i, epi.Count);
+        StopNarration();
+
+        yield return defeat ? DefeatCard() : EndCard();
+    }
+
+    private bool _inDefeat;
+
+    /// <summary>
+    /// 패배: 우리 전차가 격파되어 방어선이 돌파당함 → 제4군 탈출 지원 중지 → 신규 저지선으로 철수 명령. 전부 지휘본부 무전.
+    /// 음성: Resources/Map/defeat_01 ~ 03 (없으면 자막만)
+    /// </summary>
+    private List<Step> BuildDefeat()
+    {
+        var list = new List<Step>
+        {
+            new Step { title = "방어선 돌파", meta = "1944. 7. 12   ·   민스크 서쪽",
+                lat = 54.05f, lon = 26.75f, zoom = 1.9f, front = new Vector4(1.10f, 1.75f, 1.05f, 0f), frontDate = "7월 12일", reveal = new[] { "eBreakthrough" }, pulseArrows = new[] { "eBreakthrough" },
+                subs = new[] { "젠장! 전투단과의 교신이 두절됐다!",
+                               "반복한다! 민스크 서쪽에서 적이 돌파했다!" } },
+            new Step { title = "탈출 지원 중지", meta = "1944. 7. 12 밤",
+                lat = 54.00f, lon = 27.40f, zoom = 1.4f, front = new Vector4(1.20f, 1.85f, 1.15f, 0f), frontDate = "7월 12일", reveal = new[] { "eRemnants" },
+                subs = new[] { "제4군 탈출로 확보 작전을 중지한다.",
+                               "포위된 부대는 소규모로 나뉘어 각자 서쪽으로 돌파하라!" } },
+            new Step { title = "철수 명령", meta = "1944. 7. 13",
+                lat = 53.90f, lon = 27.00f, zoom = 1.0f, front = new Vector4(1.60f, 1.90f, 1.40f, 0f), frontDate = "7월 13일",
+                subs = new[] { "이 명령을 수신한 전 부대는 즉시 서쪽 신규 저지선으로 철수하라! 이상." } },
+        };
+
+        // ① 제5근위전차군이 전투단을 뚫고 서쪽으로, 전투단은 흐려지며 사라짐
+        list[0].hls.Add(A("제5근위전차군", 0.8f));
+        list[0].hls.Add(V("제5기갑사단 전투단", null, delay: 2.0f));
+        list[0].moves.AddRange(new[] {
+            M("제5근위전차군", 54.12f, 25.75f, 1.2f, 5.0f),
+            F("제5기갑사단 전투단", 0.12f, 2.6f, 2.0f) });
+        // ② 포위망 속 제4군이 빠져나오려다 사라짐, 제3벨라루스 전선군이 서쪽을 막음
+        list[1].hls.Add(A("제3벨라루스 전선군", 1.0f));
+        list[1].moves.Add(M("제3기갑군", 55.45f, 26.50f, 1.0f, 4.0f));       // 북쪽 전선과 함께 물러남
+        // 포위망의 제4군 본대는 사라지고, 잔존 병력만 흐릿하게 흩어져 서쪽으로 빠져나감
+        list[1].moves.AddRange(new[] {
+            F("제4군", 0f, 1.0f, 2.5f),
+            M("제4군 잔존 병력", 53.95f, 26.95f, 1.4f, 6.0f), F("제4군 잔존 병력", 0.55f, 4.0f, 3.0f),
+            M("제3벨라루스 전선군", 54.70f, 26.70f, 1.0f, 4.0f) });
+        // ③ 독일군이 먼저 서쪽 새 저지선으로 물러나고, 소련군 전 전선이 뒤따라 서쪽으로
+        list[2].moves.AddRange(new[] {
+            M("제3기갑군", 55.30f, 25.50f, 0.3f, 4.0f), M("제9군", 53.05f, 24.90f, 0.3f, 4.0f),   // 제3기갑군: 제1발트 전선군·왼쪽 위 안내판과 안 겹치게
+            M("제2군",     52.55f, 24.40f, 0.3f, 4.0f),
+            M("제4군 잔존 병력", 53.85f, 24.75f, 0.5f, 5.0f), F("제4군 잔존 병력", 0.30f, 2.5f, 3.0f) });
+        list[2].moves.AddRange(new[] {
+            M("제1발트 전선군",     55.70f, 26.40f, 0.8f, 4.0f), M("제3벨라루스 전선군", 54.75f, 25.90f, 1.0f, 4.0f),
+            M("제2벨라루스 전선군", 53.60f, 25.80f, 1.2f, 4.0f), M("제1벨라루스 전선군", 52.90f, 25.60f, 1.4f, 4.0f),
+            M("제5근위전차군",      54.20f, 25.20f, 1.6f, 4.0f) });
+
+        for (int i = 0; i < list.Count; i++) list[i].voicePath = $"Map/defeat_{i + 1:00}";
+        return list;
+    }
+
+    private IEnumerator ShrinkMarker(RectTransform marker, float delay, float dur)
+    {
+        if (marker == null) yield break;
+        yield return new WaitForSecondsRealtime(delay);
+        Vector3 from = marker.localScale;
+        for (float t = 0f; t < dur; t += Time.unscaledDeltaTime)
+        {
+            marker.localScale = Vector3.Lerp(from, Vector3.zero, Mathf.SmoothStep(0f, 1f, t / dur));
+            yield return null;
+        }
+        marker.localScale = Vector3.zero;
+    }
+
+    /// <summary>패배 카드: "작전 실패" → Enter(또는 10초) → 타이틀</summary>
+    private IEnumerator DefeatCard()
+    {
+        var cg = RuntimeUIKit.CreateCanvas("DefeatCard", 31000, transform);
+        RuntimeUIKit.AddPanel(cg.transform, new Color(0f, 0f, 0f, 0.90f));
+        cg.alpha = 0f;
+
+        var red = new Color(0.85f, 0.25f, 0.22f, 1f);
+        RuntimeUIKit.AddText(cg.transform, "작전 실패", 72, red, new Vector2(0f, 30f), new Vector2(1400f, 100f), bold: true);
+        var hint = RuntimeUIKit.AddText(cg.transform, "[ Enter ]  타이틀로", 20, RuntimeUIKit.Dim, new Vector2(0f, -60f), new Vector2(600f, 40f));
+
+        float t = 0f;
+        while (t < 1.5f) { t += Time.unscaledDeltaTime; cg.alpha = t / 1.5f; yield return null; }
+        cg.alpha = 1f;
+
+        _stepNext = false; _skipAll = false;
+        t = 0f;
+        while (t < 10f && !_stepNext && !_skipAll)
+        {
+            t += Time.unscaledDeltaTime;
+            hint.color = new Color(hint.color.r, hint.color.g, hint.color.b, 0.4f + 0.4f * Mathf.Sin(t * 2.5f));
+            yield return null;
+        }
+        yield return LeaveTo(titleSceneName);
+    }
+
+    private List<Step> BuildEpilogue()
+    {
+        Vector2 rg = new Vector2(54.15f, 24.80f);   // 재정비 지점 (빌뉴스 남서쪽 후방 — 7월 13일 전선 안쪽, 빌뉴스는 바깥)
+        var list = new List<Step>
+        {
+            new Step { title = "최후의 방패", meta = "1944. 7. 12   ·   민스크 서쪽",
+                lat = 54.00f, lon = 26.60f, zoom = 1.9f, front = new Vector4(1f, 1f, 1f, 0f), frontDate = "7월 12일",
+                subs = new[] { "수고했다, 전차장! 귀관의 분전 덕분에 방어선은 끝까지 무너지지 않았다.",
+                               "그 덕에 제5기갑사단 주력과 제4군 잔존 병력이 무사히 후퇴할 시간을 벌 수 있었다." } },
+            new Step { title = "재정비", meta = "1944. 7. 12 밤   ·   후방 집결지",
+                lat = 54.15f, lon = 26.20f, zoom = 1.7f, front = new Vector4(1.10f, 1.08f, 1.04f, 0f), frontDate = "7월 12일",
+                subs = new[] { "큰 피해를 입은 전투단은 서쪽 후방 집결지로 물러나 재정비에 들어간다.",
+                               "남은 전차를 정비하고, 연료와 탄약을 보급받도록." } },
+            new Step { title = "빌뉴스 포위", meta = "1944. 7. 13   ·   빌뉴스",
+                lat = 54.60f, lon = 26.10f, zoom = 1.5f, front = new Vector4(2.20f, 1.68f, 1.15f, 0f), frontDate = "7월 13일", reveal = new[] { "eArrowVilnius", "ePocketVilnius", "ePz6" },
+                pulseArrows = new[] { "eArrowVilnius" },
+                subs = new[] { "현재 상황을 알린다. 소련 제3벨라루스 전선군이 전선을 돌파하여 빌뉴스로 접근, 포위 중이다.",
+                               "도시 안에는 슈타헬 소장의 요새 수비대가 고립되어 있다." } },
+            new Step { title = "다음 작전 명령", meta = "1944. 7. 13   ·   빌뉴스 방면",
+                lat = 54.45f, lon = 25.70f, zoom = 1.8f, front = new Vector4(2.20f, 1.68f, 1.15f, 0f), frontDate = "7월 13일", reveal = new[] { "eArrow6pz", "eArrowOrder" },
+                pulseArrows = new[] { "eArrowOrder", "eArrow6pz" },
+                subs = new[] { "전투단은 재정비를 마치는 대로 빌뉴스 방면으로 출동하라.",
+                               "제6기갑사단과 협동하여 수비대를 구출할 수 있도록 탈출로를 확보한다.",
+                               "이것이 귀관들의 다음 임무다. 이상." } },
+        };
+
+        // 움직임·강조
+        // 전투단이 버텨서 제5근위전차군이 살짝 밀려남 (둘 다 강조)
+        list[0].hls.Add(A("제5근위전차군", 0.6f));
+        list[0].hls.Add(V("제5기갑사단 전투단", null, delay: 1.0f));
+        list[0].moves.Add(M("제5근위전차군", 54.52f, 28.40f, 1.4f, 3.0f));
+        list[0].moves.AddRange(new[] {
+            M("제4군", 54.10f, 24.60f, 1.6f, 5.5f), F("제4군", 0.4f, 1.0f, 1.5f),   // 7월 13일 전선 안쪽까지 빠져나감      // 포위망 잔존 병력이 흐린 채로 서쪽으로 빠져나감
+            M("제5기갑사단 전투단", 53.98f, 26.30f, 4.5f, 3.0f), F("제5기갑사단 전투단", 0.55f, 4.5f, 3.0f) });   // 큰 피해, 후퇴 시작
+        list[1].moves.AddRange(new[] { M("제5기갑사단 전투단", rg.x, rg.y, 0.8f, 5.0f), F("제4군", 0.15f, 2.5f) });
+        list[2].hls.Add(A("제3벨라루스 전선군"));
+        list[2].moves.Add(M("제3벨라루스 전선군", 55.02f, 26.35f, 1.2f, 3.5f));
+        list[2].moves.Add(M("제6기갑사단", 54.94f, 23.55f, 2.5f, 5.0f));       // 서쪽에서 천천히 접근
+        list[2].moves.AddRange(new[] {                                       // 북서쪽(리투아니아 방면)으로 물러나며 빠짐 — 제6기갑사단과 안 겹치게
+            M("제3기갑군", 55.35f, 23.60f, 1.0f, 4.5f), F("제3기갑군", 0f, 2.5f, 2.5f) });
+        list[2].moves.Add(M("제2군", 52.55f, 25.05f, 1.0f, 4.5f));
+        list[3].hls.Add(V("제5기갑사단 전투단", null, delay: 0.8f));
+        list[3].moves.Add(F("제5기갑사단 전투단", 1f, 0.3f, 1.5f));          // 재정비 완료
+        list[3].hls.Add(V("제6기갑사단", null, delay: 2.2f));
+        list[3].moves.Add(M("제6기갑사단", 54.95f, 24.25f, 0.6f, 5.5f));
+
+        for (int i = 0; i < list.Count; i++) list[i].voicePath = $"Map/epilogue_{i + 1:00}";
+        return list;
+    }
+
+    /// <summary>마지막 카드: 지도 위를 어둡게 덮고 로고·다음 작전 예고·감사 문구 → Enter(또는 10초) → 타이틀</summary>
+    private IEnumerator EndCard()
+    {
+        var cg = RuntimeUIKit.CreateCanvas("EndCard", 31000, transform);
+        RuntimeUIKit.AddPanel(cg.transform, new Color(0f, 0f, 0f, 0.88f));
+        cg.alpha = 0f;
+
+        var logoTex = Resources.Load<Texture2D>("Title/title_logo");
+        if (logoTex != null)
+        {
+            var logo = new GameObject("Logo", typeof(RectTransform), typeof(RawImage));
+            logo.transform.SetParent(cg.transform, false);
+            var lr = logo.GetComponent<RectTransform>();
+            lr.anchorMin = lr.anchorMax = lr.pivot = new Vector2(0.5f, 0.5f);
+            float lw = 760f;
+            lr.sizeDelta = new Vector2(lw, lw * logoTex.height / logoTex.width);
+            lr.anchoredPosition = new Vector2(0f, 60f);
+            logo.GetComponent<RawImage>().texture = logoTex;
+        }
+        else RuntimeUIKit.AddText(cg.transform, "THE LAST TIGER", 90, Gold, new Vector2(0f, 60f), new Vector2(1600f, 120f), bold: true);
+
+        RuntimeUIKit.AddText(cg.transform, "다음 작전  ·  빌뉴스 방면", 34, Gold, new Vector2(0f, -95f), new Vector2(1400f, 56f), bold: true);
+        RuntimeUIKit.AddText(cg.transform, "— 준비 중 —", 22, RuntimeUIKit.Dim, new Vector2(0f, -140f), new Vector2(1000f, 40f));
+        RuntimeUIKit.AddText(cg.transform, "플레이해 주셔서 감사합니다", 26, RuntimeUIKit.Body, new Vector2(0f, -205f), new Vector2(1400f, 50f));
+        var hint = RuntimeUIKit.AddText(cg.transform, "[ Enter ]", 20, RuntimeUIKit.Dim, new Vector2(0f, -270f), new Vector2(600f, 40f));
+
+        float t = 0f;
+        while (t < 1.5f) { t += Time.unscaledDeltaTime; cg.alpha = t / 1.5f; yield return null; }
+        cg.alpha = 1f;
+
+        _stepNext = false; _skipAll = false;
+        t = 0f;
+        while (t < 10f && !_stepNext && !_skipAll)
+        {
+            t += Time.unscaledDeltaTime;
+            hint.color = new Color(hint.color.r, hint.color.g, hint.color.b, 0.4f + 0.4f * Mathf.Sin(t * 2.5f));
+            yield return null;
+        }
+        yield return LeaveTo(titleSceneName);
+    }
+
     private IEnumerator RunStep(Step st, int index, int count)
     {
         _stepNext = false;
         ShowStoryCard(st, index, count);
+        if (st.front.HasValue) SetFront(st.front.Value, st.frontDate, instant: false);
+        else if (!_inEpilogue) SetFrontStage(index, instant: false);
 
         // 지휘본부 무전: 음성 길이(없으면 자막 읽는 시간)만큼 이 단계를 유지
         float narrationLen = StartNarration(st);
@@ -514,7 +856,8 @@ public class MapSceneUI : MonoBehaviour
         var fadeTo   = new Dictionary<CanvasGroup, float>();
         foreach (var kv in _groupCg)
         {
-            bool current = System.Array.IndexOf(st.reveal, kv.Key) >= 0;
+            bool current = System.Array.IndexOf(st.reveal, kv.Key) >= 0
+                        || (kv.Key == "frontLive" && _shown.Contains(kv.Key));   // 움직이는 전선은 늘 진하게
             if (!current && !_shown.Contains(kv.Key)) continue;
             fadeFrom[kv.Value] = kv.Value.alpha;
             fadeTo[kv.Value]   = current ? 1f : PastAlpha;
@@ -680,10 +1023,12 @@ public class MapSceneUI : MonoBehaviour
 
     private void ShowStoryCard(Step st, int index, int count)
     {
-        _bannerStep.text  = $"작전 경과   {index + 1} / {count}";
+        bool epi = _inEpilogue;
+        _bannerStep.text  = epi ? $"{(_inDefeat ? "작전 실패" : "에필로그")}   {index + 1} / {count}" : $"작전 경과   {index + 1} / {count}";
         _bannerTitle.text = st.title;
         _bannerMeta.text  = st.meta;
-        _hint.text        = $"◉ {narrationSpeaker} 무전 수신 중     Enter·클릭 다음   S 건너뛰기";
+        _hint.text        = epi ? "Enter·클릭 다음   S 건너뛰기"
+                                : $"◉ {narrationSpeaker} 무전 수신 중     Enter·클릭 다음   S 건너뛰기";
         _infoPanel.SetActive(false);
         if (_typeRoutine != null) StopCoroutine(_typeRoutine);
     }
@@ -693,7 +1038,7 @@ public class MapSceneUI : MonoBehaviour
     private float StartNarration(Step st)
     {
         StopNarration();
-        var voice = Resources.Load<AudioClip>($"Map/briefing_{st.voice:00}");
+        var voice = Resources.Load<AudioClip>(st.voicePath ?? $"Map/briefing_{st.voice:00}");
         var onClip = voice != null ? PickRandom(radioOn) : null;
         float lead = (onClip != null ? onClip.length : 0f) + (voice != null ? crewVoiceStartDelay : 0f);
 
@@ -718,7 +1063,7 @@ public class MapSceneUI : MonoBehaviour
             float dur = voice != null
                 ? body * Mathf.Max(1, line.Length) / totalChars - 0.3f
                 : Mathf.Max(2.6f, line.Length * 0.11f);
-            _subs.ShowLine(narrationSpeaker, line, Mathf.Max(1.2f, dur));
+            _subs.ShowLine(st.speaker ?? narrationSpeaker, line, Mathf.Max(1.2f, dur));
         }
         yield return new WaitForSecondsRealtime(body);
 
@@ -774,6 +1119,7 @@ public class MapSceneUI : MonoBehaviour
 
     private void Update()
     {
+        UpdateLiveFront();
         // 지점 깜빡임 (출격 가능 지점은 금색으로 강하게)
         float now = Time.unscaledTime;
         for (int i = 0; i < _points.Count; i++)
@@ -911,28 +1257,31 @@ public class MapSceneUI : MonoBehaviour
         BuildCities();
 
         // 전황 그리기 — 브리핑 단계마다 하나씩 그려지도록 그룹으로 나눔
-        var front22 = NewGroup("front22");
-        Polyline(front22, Smooth(FrontJun22), 5f, German);
-        Tag(front22, "6월 22일 전선", Geo(55.72f, 31.55f), 17, German);
+        BuildLiveFront();
 
         for (int i = 0; i < Arrows.Length; i++) Arrow(NewGroup("arrow" + i), Smooth(Arrows[i]), 7f, Soviet);
 
-        var front04 = NewGroup("front04");
-        Polyline(front04, Smooth(FrontJul04), 4f, German, dash: 14f, gap: 9f);
-        Tag(front04, "7월 4일 전선", Geo(56.12f, 28.10f), 17, German);
 
         // 포위망: 옅은 빨간 영역 + 점선 테두리 + 누가 갇혔는지 (지점 선택 표시와 구분되게)
         Pocket(NewGroup("pocketVitebsk"),  Geo(55.19f, 30.20f), 34f, 30f, "포위: 제53군단",        new Vector2(-100f, 0f));
         Pocket(NewGroup("pocketBobruisk"), Geo(53.14f, 29.00f), 46f, 34f, "포위: 제9군 주력",      new Vector2(0f, 52f));
-        Pocket(NewGroup("pocketMinsk"),    Geo(53.85f, 28.15f), 72f, 50f, "포위: 제4군 등 약 10만", new Vector2(8f, 0f));
+        Pocket(NewGroup("pocketMinsk"),    Geo(53.85f, 28.15f), 72f, 50f, "포위: 약 10만 명", new Vector2(34f, 16f));   // 안쪽 아래 "제4군" 표지가 있어 짧게, 민스크 점과 안 겹치게 오른쪽 위로
 
         foreach (var u in Units)
             UnitBox(_groups.TryGetValue(u.group, out var g) ? g : NewGroup(u.group), u);
 
+        // ── 에필로그 전용 (평소 지도에서는 숨김) ──
+        Arrow(NewGroup("eBreakthrough"), Smooth(new[] { new[]{54.42f,27.85f}, new[]{54.18f,27.05f}, new[]{54.06f,26.30f}, new[]{54.14f,25.60f} }), 8f, Soviet);
+        Arrow(NewGroup("eArrowVilnius"), Smooth(new[] { new[]{54.85f,28.00f}, new[]{54.80f,26.80f}, new[]{54.75f,25.98f} }), 7f, Soviet);
+        Pocket(NewGroup("ePocketVilnius"), Geo(54.69f, 25.28f), 40f, 32f, "포위: 빌뉴스 요새 수비대", new Vector2(-80f, -56f));
+        Arrow(NewGroup("eArrow6pz"), Smooth(new[] { new[]{54.84f,23.80f}, new[]{54.79f,24.50f}, new[]{54.71f,25.02f} }), 6f, German);
+        Arrow(NewGroup("eArrowOrder"), Smooth(new[] { new[]{54.24f,24.85f}, new[]{54.42f,25.02f}, new[]{54.55f,25.18f} }), 6f, German);
+
         // 선(전선·화살표·포위망)은 글자보다 아래에: 강 레이어 바로 다음 순서로 옮김
         int idx = _riversLayer.GetSiblingIndex() + 1;
-        foreach (var key in new[] { "front22", "front04", "arrow0", "arrow1", "arrow2", "arrow3", "arrow4",
-                                    "pocketVitebsk", "pocketBobruisk", "pocketMinsk" })
+        foreach (var key in new[] { "frontLive", "arrow0", "arrow1", "arrow2", "arrow3", "arrow4",
+                                    "pocketVitebsk", "pocketBobruisk", "pocketMinsk",
+                                    "ePocketVilnius", "eArrowVilnius", "eArrowOrder", "eArrow6pz", "eBreakthrough" })
             if (_groups.TryGetValue(key, out var lineGroup)) lineGroup.SetSiblingIndex(idx++);
 
         BuildStrategic();
@@ -970,15 +1319,17 @@ public class MapSceneUI : MonoBehaviour
             Label(_strat, $"{lat}°N", new Vector2(26f, SGeo(lat, SLon0).y + 10f), 14, InkDim, TextAnchor.MiddleCenter);
         }
 
-        foreach (var b in Borders1939) Polyline(_strat, SmoothS(b), 2f, BorderInk, dash: 5f, gap: 5f);
+        foreach (var b in Borders1939) Polyline(_strat, SmoothS(b), 2.2f, BorderInk);
         foreach (var c in StratCountries)
         {
-            Label(_strat, c.name, SGeo(c.lat, c.lon), 20, InkDim, TextAnchor.MiddleCenter, bold: true);
-            Label(_strat, $"({c.note})", SGeo(c.lat, c.lon) + new Vector2(0f, -20f), 14, InkDim, TextAnchor.MiddleCenter);
+            int size = c.size > 0 ? c.size : 20;
+            Label(_strat, c.name, SGeo(c.lat, c.lon), size, InkDim, TextAnchor.MiddleCenter, bold: true);
+            Label(_strat, $"({c.note})", SGeo(c.lat, c.lon) + new Vector2(0f, -size), size < 20 ? 12 : 14, InkDim, TextAnchor.MiddleCenter);
         }
-        Label(_strat, "점선: 1939년 국경 (대략)", new Vector2(MapW - 140f, 24f), 14, InkDim, TextAnchor.MiddleCenter, italic: true);
+        Label(_strat, "실선: 국경 (1939년 기준, 대략)", new Vector2(MapW - 140f, 24f), 14, InkDim, TextAnchor.MiddleCenter, italic: true);
 
-        foreach (var c in new[] { CoastBalticS, CoastFinland, CoastSweden, CoastBlackN, CoastAzov, CoastNorthSea, CoastAdriatic })
+        foreach (var c in new[] { CoastBalticS, CoastFinland, CoastSweden, CoastSwedenW, CoastNorway, CoastZealand, CoastFunen,
+                                  CoastBlackN, CoastAzov, CoastNorthSea, CoastAdriatic })
             Polyline(_strat, SmoothS(c), 3f, River);
         Label(_strat, "발트해", SGeo(57.2f, 19.0f), 22, new Color(0.22f, 0.34f, 0.46f, 0.95f), TextAnchor.MiddleCenter, italic: true);
         Label(_strat, "흑해",   SGeo(44.3f, 31.8f), 22, new Color(0.22f, 0.34f, 0.46f, 0.95f), TextAnchor.MiddleCenter, italic: true);
@@ -1006,7 +1357,8 @@ public class MapSceneUI : MonoBehaviour
         fill.rectTransform.pivot = Vector2.zero;
         var box = new List<Vector2> { bl, new Vector2(tr.x, bl.y), tr, new Vector2(bl.x, tr.y), bl };
         Polyline(zone, box, 3.5f, new Color(0.70f, 0.55f, 0.05f), dash: 12f, gap: 7f);
-        Label(zone, "벨라루스 · 중부집단군", new Vector2((bl.x + tr.x) * 0.5f, tr.y + 16f), 18, new Color(0.55f, 0.40f, 0.02f), TextAnchor.MiddleCenter, bold: true);
+        // 상자 위 가운데에 두면 "리투아니아" 이름과 겹쳐서, 위쪽 변의 오른쪽(소련 쪽 빈 곳)으로
+        Label(zone, "벨라루스 · 중부집단군", new Vector2(SGeo(Lat1, 31.5f).x, tr.y + 16f), 18, new Color(0.55f, 0.40f, 0.02f), TextAnchor.MiddleCenter, bold: true);
     }
 
     private RectTransform NewStratGroup(string key)
@@ -1168,8 +1520,7 @@ public class MapSceneUI : MonoBehaviour
         y -= 8f;
         // 범례 2열
         float y2 = y;
-        LegendRow(plate, ref y,  "독일군 전선 (6/22)", German, false, 5f);
-        LegendRow(plate, ref y,  "독일군 전선 (7/4)",  German, true, 4f);
+        LegendRow(plate, ref y,  "독일군 전선 (날짜별로 이동)", German, false, 5f);
         LegendRow(plate, ref y2, "소련군 주공 방향", Soviet, false, 7f, 300f);
         LegendRow(plate, ref y2, "포위망",           Soviet, true, 3.5f, 300f);
         y = Mathf.Min(y, y2);
@@ -1261,6 +1612,129 @@ public class MapSceneUI : MonoBehaviour
         img.sprite = sprite;
         img.raycastTarget = false;
         return img;
+    }
+
+    // ── 움직이는 독일군 전선 ───────────────────────────────
+    // 6월 22일 전선(A)과 7월 4일 전선(B)을 같은 점 개수로 맞춘 뒤, 북부·중부·남부가 각자 다른 속도로
+    // A → B로 밀려나게 섞는다. 마지막 단계(7월 12일)는 B보다 조금 더 서쪽.
+    // 단계별 (북부, 중부, 남부 진행률, 추가 서쪽 이동) — 브리핑 단계 번호와 같은 순서 (대략적인 전황)
+    private static readonly Vector4[] FrontStages =
+    {
+        new Vector4(0.00f, 0.00f, 0.00f, 0f),   // 0 동부전선 전체
+        new Vector4(0.00f, 0.00f, 0.00f, 0f),   // 1 돌출부 (6. 22)
+        new Vector4(0.05f, 0.02f, 0.02f, 0f),   // 2 작전 개시
+        new Vector4(0.45f, 0.06f, 0.02f, 0f),   // 3 비텝스크 (6. 27)
+        new Vector4(0.55f, 0.30f, 0.06f, 0f),   // 4 드네프르·오르샤 (6. 28)
+        new Vector4(0.60f, 0.36f, 0.45f, 0f),   // 5 보브루이스크 (6. 29)
+        new Vector4(0.70f, 0.60f, 0.60f, 0f),   // 6 보리소프 (7. 1)
+        new Vector4(0.90f, 1.00f, 0.85f, 0f),   // 7 민스크 (7. 3) — 민스크 서쪽까지
+        new Vector4(1.00f, 1.00f, 1.00f, 0f),   // 8 중부집단군 붕괴 (7. 4)
+        new Vector4(1.00f, 1.00f, 1.00f, 0f),   // 9 최후의 방패 (7. 12) — 전투단이 7월 4일 선을 지킴 (전투단은 선 안쪽)
+    };
+    private static readonly string[] FrontDates =
+        { "6월 22일", "6월 22일", "6월 23일", "6월 27일", "6월 28일", "6월 29일", "7월 1일", "7월 3일", "7월 4일", "7월 12일" };
+
+    private const int FrontPoints = 64;
+    private const float FrontExtraDegPerUnit = 2.0f;   // 진행률이 1을 넘을 때 1당 서쪽 이동(경도°)
+    private const float FrontWestShiftDeg = 0.15f;       // 7월 12일: 7월 4일 전선보다 조금 서쪽 (전투단이 곧 전선)
+    private readonly List<Vector2> _frontA = new List<Vector2>(), _frontB = new List<Vector2>();
+    private readonly List<RectTransform> _frontSegs = new List<RectTransform>();
+    private readonly Vector2[] _frontPts = new Vector2[FrontPoints];
+    private RectTransform _frontTag;
+    private Text _frontTagText;
+    private Vector4 _frontCur, _frontTarget;
+    private int _frontStage = -1;
+
+    private void BuildLiveFront()
+    {
+        var g = NewGroup("frontLive");
+        _frontA.AddRange(Resample(Smooth(FrontJun22), FrontPoints));
+        _frontB.AddRange(Resample(Smooth(FrontJul04), FrontPoints));
+        for (int i = 1; i < FrontPoints; i++)
+        {
+            var img = Img(g, Vector2.zero, new Vector2(1f, 5f), German, null);
+            img.rectTransform.pivot = new Vector2(0f, 0.5f);
+            _frontSegs.Add(img.rectTransform);
+        }
+        _frontTag = NewRect("FrontTag", g);
+        _frontTag.anchorMin = _frontTag.anchorMax = Vector2.zero;
+        _frontTag.sizeDelta = Vector2.zero;
+        Tag(_frontTag, "전선 · 7월 12일", Vector2.zero, 17, German);
+        _frontTagText = _frontTag.GetComponentInChildren<Text>();
+        _frontCur = _frontTarget = FrontStages[0];
+        ApplyLiveFront();
+    }
+
+    /// <summary>전선을 해당 단계 모양으로 (instant면 바로, 아니면 몇 초에 걸쳐 밀려남)</summary>
+    private void SetFrontStage(int stage, bool instant)
+    {
+        stage = Mathf.Clamp(stage, 0, FrontStages.Length - 1);
+        _frontStage = stage;
+        SetFront(FrontStages[stage], FrontDates[stage], instant);
+    }
+
+    private void SetFront(Vector4 target, string date, bool instant)
+    {
+        _frontTarget = target;
+        if (_frontTagText != null && !string.IsNullOrEmpty(date)) _frontTagText.text = "전선 · " + date;
+        if (instant) { _frontCur = _frontTarget; ApplyLiveFront(); }
+    }
+
+    private void UpdateLiveFront()
+    {
+        if (_frontSegs.Count == 0 || _frontCur == _frontTarget) return;
+        _frontCur = Vector4.MoveTowards(_frontCur, _frontTarget, Time.unscaledDeltaTime * 0.22f);   // 천천히 밀려남
+        ApplyLiveFront();
+    }
+
+    private void ApplyLiveFront()
+    {
+        float yN = Geo(55.2f, 27f).y, yC = Geo(54.2f, 27f).y, yS = Geo(53.0f, 27f).y;
+        Vector2 west = new Vector2(-_frontCur.w * FrontWestShiftDeg * K * CosLat, 0f);
+        for (int i = 0; i < FrontPoints; i++)
+        {
+            Vector2 a = _frontA[i], b = _frontB[i];
+            float y = b.y, k;   // 북·중·남 구분은 7월 4일 선의 위도 기준 (후반 전선 모양과 맞게)
+            if (y >= yN) k = _frontCur.x;
+            else if (y >= yC) k = Mathf.Lerp(_frontCur.y, _frontCur.x, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(yC, yN, y)));   // 구역 경계가 꺾이지 않게
+            else if (y >= yS) k = Mathf.Lerp(_frontCur.z, _frontCur.y, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(yS, yC, y)));
+            else k = _frontCur.z;
+            // 0~1: 6월 22일 → 7월 4일 선, 1 넘는 만큼은 7월 4일 선에서 그대로 서쪽으로 평행 이동 (모양이 꼬이지 않게)
+            float extraW = Mathf.Max(0f, k - 1f) * FrontExtraDegPerUnit * K * CosLat;
+            _frontPts[i] = Vector2.Lerp(a, b, Mathf.SmoothStep(0f, 1f, Mathf.Min(k, 1f))) + west + new Vector2(-extraW, 0f);
+        }
+        for (int i = 0; i < _frontSegs.Count; i++)
+        {
+            Vector2 p0 = _frontPts[i], p1 = _frontPts[i + 1], d = p1 - p0;
+            float len = d.magnitude;
+            var r = _frontSegs[i];
+            r.anchoredPosition = p0 - (len > 0.01f ? d / len : Vector2.zero) * 1.25f;
+            r.sizeDelta = new Vector2(len + 2.5f, 5f);
+            r.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
+        }
+        // 북쪽은 부대·화살표가 몰려 있어서, 사람이 적은 남쪽 끝(프리퍄트 습지 쪽 꼬리) 아래에 붙임
+        if (_frontTag != null) _frontTag.anchoredPosition = _frontPts[FrontPoints - 9] + new Vector2(0f, -26f);
+    }
+
+    /// <summary>폴리라인을 길이 기준으로 n개 점으로 다시 나눔</summary>
+    private static List<Vector2> Resample(List<Vector2> pts, int n)
+    {
+        var outPts = new List<Vector2>(n);
+        float total = 0f;
+        for (int i = 1; i < pts.Count; i++) total += Vector2.Distance(pts[i - 1], pts[i]);
+        int seg = 1; float acc = 0f;
+        for (int k = 0; k < n; k++)
+        {
+            float want = total * k / (n - 1);
+            while (seg < pts.Count - 1 && acc + Vector2.Distance(pts[seg - 1], pts[seg]) < want)
+            {
+                acc += Vector2.Distance(pts[seg - 1], pts[seg]);
+                seg++;
+            }
+            float sl = Vector2.Distance(pts[seg - 1], pts[seg]);
+            outPts.Add(Vector2.Lerp(pts[seg - 1], pts[seg], sl > 1e-4f ? Mathf.Clamp01((want - acc) / sl) : 0f));
+        }
+        return outPts;
     }
 
     private static void Seg(Transform parent, Vector2 a, Vector2 b, float w, Color c)

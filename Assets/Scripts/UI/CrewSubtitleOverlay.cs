@@ -32,6 +32,8 @@ public class CrewSubtitleOverlay : MonoBehaviour
         public Text         text;
         public float        visibleUntil;
         public float        targetY;
+        public float        height;
+        public bool         pushedOut;     // 너무 많아 밀려난 줄 (바로 페이드아웃)
     }
 
     private struct QueuedLine
@@ -96,6 +98,17 @@ public class CrewSubtitleOverlay : MonoBehaviour
     }
 
     /// <summary>
+    /// 바로 띄우는 자막 (승무원 무전용). 이미 떠 있는 줄은 위로 밀려 올라가며 점점 흐려지고,
+    /// 새 줄이 맨 아래에 나온다. ShowLine(순서대로 하나씩)과 달리 앞 줄이 끝나길 기다리지 않는다.
+    /// </summary>
+    public void ShowLineNow(string speaker, string line, float duration)
+    {
+        if (_silenced) return;
+        if (string.IsNullOrWhiteSpace(line)) return;
+        DisplayLine(speaker, line, duration, stacked: true);
+    }
+
+    /// <summary>
     /// 탄약고 폭발 등으로 모든 자막을 즉시 제거하고 이후 출력도 차단합니다.
     /// </summary>
     private bool _silenced = false;
@@ -118,27 +131,37 @@ public class CrewSubtitleOverlay : MonoBehaviour
     }
 
     // 실제 화면에 추가
-    private void DisplayLine(string speaker, string line, float duration)
+    private void DisplayLine(string speaker, string line, float duration, bool stacked = false)
     {
         if (canvasRoot == null) BuildCanvas();
 
-        if (entries.Count >= maxEntries)
-            RemoveEntry(entries[0]);
-
-        for (int i = 0; i < entries.Count; i++)
-            entries[i].targetY += lineHeight;
-
         SubtitleEntry e = CreateEntry();
         string hex = ColorUtility.ToHtmlStringRGB(speakerColor);
-        e.text.text    = $"<color=#{hex}>{speaker}:</color> {line}";
+        e.text.text = $"<color=#{hex}>{speaker}:</color> {line}";
+
+        // 줄바꿈되는 긴 자막은 높이만큼 위 줄을 더 밀어 올린다
+        var gs = e.text.GetGenerationSettings(new Vector2(width, 0f));
+        float textH = e.text.cachedTextGeneratorForLayout.GetPreferredHeight(e.text.text, gs) / Mathf.Max(0.01f, e.text.pixelsPerUnit);
+        e.height = Mathf.Max(lineHeight, textH + 6f);
+        e.rect.sizeDelta = new Vector2(width, e.height);
+
+        // 밀려날 줄 수 계산 (밀려나는 줄은 지우지 않고 빠르게 페이드아웃)
+        int alive = 0;
+        foreach (var x in entries) if (!x.pushedOut) alive++;
+        for (int i = 0; alive >= maxEntries && i < entries.Count; i++)
+            if (!entries[i].pushedOut) { entries[i].pushedOut = true; entries[i].visibleUntil = 0f; alive--; }
+
+        for (int i = 0; i < entries.Count; i++)
+            entries[i].targetY += e.height + 4f;
+
         e.targetY      = bottomOffset;
-        e.rect.anchoredPosition = new Vector2(0f, bottomOffset);
+        e.rect.anchoredPosition = new Vector2(0f, bottomOffset - (stacked ? 18f : 0f));   // 아래에서 살짝 올라오며 등장
         e.cg.alpha     = 0f;
         e.visibleUntil = Time.unscaledTime + Mathf.Max(0.25f, duration);
         entries.Add(e);
 
-        // 다음 메시지는 이 메시지가 끝난 후 + 간격
-        nextShowTime = e.visibleUntil + queueGapSeconds;
+        // 순서대로 모드: 다음 메시지는 이 메시지가 끝난 후 + 간격
+        if (!stacked) nextShowTime = e.visibleUntil + queueGapSeconds;
     }
 
     // ─────────────────────────────────────────────
@@ -160,10 +183,13 @@ public class CrewSubtitleOverlay : MonoBehaviour
             pos.y = Mathf.Lerp(pos.y, e.targetY, moveSpeed * Time.unscaledDeltaTime);
             e.rect.anchoredPosition = pos;
 
-            // 알파
+            // 알파: 위로 밀려난 줄일수록 흐리게 (맨 아래 = 최신 = 가장 진하게)
             bool visible = Time.unscaledTime <= e.visibleUntil;
-            float targetAlpha = visible ? 1f : 0f;
+            int rankFromNewest = entries.Count - 1 - i;
+            float cap = Mathf.Clamp01(1f - rankFromNewest * 0.22f);
+            float targetAlpha = visible ? cap : 0f;
             float speed       = visible ? fadeInSpeed : fadeOutSpeed;
+            if (e.pushedOut) speed = fadeOutSpeed * 2.5f;
             e.cg.alpha = Mathf.MoveTowards(e.cg.alpha, targetAlpha, speed * Time.unscaledDeltaTime);
 
             // 완전히 사라지면 제거

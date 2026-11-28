@@ -1029,11 +1029,22 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
         IsInputCaptured = false;
     }
 
+    /// <summary>
+    /// 화면(캔버스 단위) 안에 들어가는 가장 큰 16:9 창.
+    /// 캔버스가 1920x1080 기준으로 늘었다 줄었다 하므로 화면 픽셀이 아니라 캔버스 단위로 계산한다.
+    /// </summary>
     private Vector2 GetResponsivePanelSize()
     {
-        float width  = Mathf.Clamp(Screen.width  * panelWidthRatio,  minPanelSize.x, maxPanelSize.x);
-        float height = Mathf.Clamp(Screen.height * panelHeightRatio, minPanelSize.y, maxPanelSize.y);
-        return new Vector2(width, height);
+        const float Aspect = 16f / 9f;
+        // CanvasScaler(ScaleWithScreenSize, 1920x1080, match 0.5)와 같은 배율
+        float lw = Mathf.Log(Mathf.Max(1, Screen.width) / 1920f, 2f);
+        float lh = Mathf.Log(Mathf.Max(1, Screen.height) / 1080f, 2f);
+        float scale = Mathf.Pow(2f, Mathf.Lerp(lw, lh, 0.5f));
+        float canvasW = Screen.width / scale, canvasH = Screen.height / scale;
+
+        float width = Mathf.Min(canvasW * panelWidthRatio, canvasH * panelHeightRatio * Aspect);
+        width = Mathf.Clamp(width, minPanelSize.x, Mathf.Min(maxPanelSize.x, maxPanelSize.y * Aspect));
+        return new Vector2(width, width / Aspect);
     }
 }
 

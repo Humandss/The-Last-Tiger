@@ -61,6 +61,7 @@ public class MissionOrderUI : MonoBehaviour
         Cursor.visible   = true;
         Time.timeScale   = 0f;
         if (ModuleDebugHUD.Instance != null) ModuleDebugHUD.Instance.show = false;
+        TankStatusHUD.SetVisible(false);
         BuildCanvas();
         _rootCg.alpha = 0f;
     }
@@ -111,6 +112,7 @@ public class MissionOrderUI : MonoBehaviour
         // 작전 지령 페이드아웃
         yield return FadeCg(_rootCg, 1f, 0f, 0.4f);
         if (ModuleDebugHUD.Instance != null) ModuleDebugHUD.Instance.show = true;
+        TankStatusHUD.SetVisible(true);
 
         // 게임 시작 작전지령이면 교범을 띄우고, 교범이 닫힐 때 게임 재개
         if (showManualAfterConfirm && manualUI != null)

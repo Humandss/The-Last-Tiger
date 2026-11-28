@@ -193,6 +193,7 @@ public class BallisticManager : MonoBehaviour
         HandleImpactSegment(prevPos, pos, maxImpactChainPerStep);
 
         transform.position = pos;
+        XRayHitCam.NotifyShellStep(id, pos);      // 피격 분석 창: 관통 후 내부 경로 기록
         TickFuze(dt);
     }
 
@@ -365,6 +366,7 @@ public class BallisticManager : MonoBehaviour
             Debug.Log($"[PEN] zone={zone.zoneName}, original pen ={pen:0}, effective pen={penMm:0}, original armor ={baseArmorMm:0}, eff={effectiveMm:0} angleN={angleToNormal:0}");
             SpawnImpactDecal(hit, ImpactType.Penetration);
             if (isPlayerShell) OnEnemyPenetrated?.Invoke();
+            XRayHitCam.NotifyArmorPenetration(id, isPlayerShell, zone, hit.point, segDir, angleToNormal, baseArmorMm, effectiveMm, penMm, shell);
             if (shell.canExplode)
                 TryArmFuzeAfterPen(effectiveMm, hit.point, segDir);
 
@@ -579,6 +581,7 @@ public class BallisticManager : MonoBehaviour
     {
         Vector3 origin = hasFuzeOrigin ? fuzeOrigin : pos;
 
+        XRayHitCam.NotifyBurstBegin(id, origin);   // 피격 분석 창: 파편 기록 시작
         ShellExplosion.ExplodeFragmentsFromTntGrams(
             origin: origin,
             tntGrams: shell.tntMass,
@@ -590,6 +593,7 @@ public class BallisticManager : MonoBehaviour
             includeTriggers: true,
             debug: false
         );
+        XRayHitCam.NotifyBurstEnd();
 
         float explosionRadius = ShellExplosion.ComputeRadiusFromTntGrams(shell.tntMass, radiusAt1Kg);
         int candidates = Physics.OverlapSphere(origin, explosionRadius, fragmentHitMask, QueryTriggerInteraction.Collide).Length;
