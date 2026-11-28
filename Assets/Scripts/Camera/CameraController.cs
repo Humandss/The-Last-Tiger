@@ -97,7 +97,7 @@ public class CameraController : MonoBehaviour
 
     private void Update()
     {
-        if (PlayerCrewInteriorOverlay.IsInputCaptured)
+        if (GameplayInput.Blocked)
         {
             RestoreCursorState();
             Cursor.lockState = CursorLockMode.None;

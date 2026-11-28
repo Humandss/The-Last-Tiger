@@ -11,9 +11,9 @@ public class MissionBriefingData : ScriptableObject
 
     // ── 헤더 텍스트 ──────────────────────────────────────
     [Header("헤더")]
-    public string classification = "최고기밀 — 독일 국방군 제4기갑군";
+    public string classification = "작전 명령서 — 제5기갑사단 전투단";
     public string missionName    = "작전명 : 최후의 방패";
-    public string dateLocation   = "1943년 7월 12일  /  쿠르스크 남방 프로호로프카";
+    public string dateLocation   = "1944년 7월 12일  /  벨라루스, 민스크 서쪽";
 
     // ── 상황 / 목표 ───────────────────────────────────────
     [Header("상황")]
@@ -21,7 +21,7 @@ public class MissionBriefingData : ScriptableObject
     public string[] situationLines =
     {
         "아군 기갑 전력 괴멸. 전장 잔존 차량 : 1량.",
-        "소련 제5근위 전차군 기갑 여단, 잔존 독일군 포위 섬멸 작전 개시.",
+        "소련 제5근위전차군 예하 기갑여단, 잔존 독일군 포위 섬멸 작전 개시.",
         "재정비 및 후퇴를 위한 시간 확보가 절박하다."
     };
 
@@ -58,7 +58,7 @@ public class MissionBriefingData : ScriptableObject
     // ── 씬 전환 카드 ──────────────────────────────────────
     [Header("씬 전환 카드 (좌하단)")]
     public string transitionDate      = "1944년 7월 12일";
-    public string transitionLocation  = "벨라루스, 민스크 근방";
+    public string transitionLocation  = "벨라루스, 민스크 서쪽";
     public string transitionCommander = "Unknown";
 
     // ── 인게임 작전 지령 ──────────────────────────────────

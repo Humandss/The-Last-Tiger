@@ -1,0 +1,85 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 38f622ee566eba04ca68a8fc8a6bdacd, type: 3}
+  m_Name: TitleStage
+  m_EditorClassIdentifier: 
+  tankPrefab: {fileID: 7205673259568118915, guid: 03bd5e3ea2209eb49a5742f90b548d10,
+    type: 3}
+  smokePrefab: {fileID: 5062541781294046866, guid: 636d480bc187bae4f99517e6e5c677f3,
+    type: 3}
+  firePrefab: {fileID: 3494904463166963530, guid: e03ac3080d5efdb46b76adf0f358a905,
+    type: 3}
+  exhaustPrefab: {fileID: 1193206252530958, guid: 8ac57215f58f2f64fb8d6de621bf7021,
+    type: 3}
+  groundMaterial: {fileID: 2100000, guid: 25b7d2d834965604588329a096cac4b5, type: 2}
+  skyMaterial: {fileID: 2100000, guid: 7a03abb0bdfc08244903571a448357d9, type: 2}
+  tankYaw: 240
+  turretSwayAngle: 4
+  turretSwayPeriod: 30
+  commanderPrefab: {fileID: 1887222638721492, guid: efa840fd7e7ebba42b0fa611ba1eef80,
+    type: 3}
+  commanderHipLocal: {x: -0.53, y: 2.55, z: -0.5}
+  commanderYaw: -10
+  commanderTint: 0.75
+  commanderScanAngle: 3
+  commanderScanPeriod: 18
+  grassPrefabs:
+  - {fileID: 2811120619327136958, guid: 43b0311a96797ed4f8f9ec25706e0fba, type: 3}
+  - {fileID: 173906310621007318, guid: e84799147ee7a6249b40dde301b11acd, type: 3}
+  - {fileID: 5513690901728273632, guid: 106e672e14b21014cbbe90955ceef09d, type: 3}
+  treePrefabs:
+  - {fileID: 2503636403554334455, guid: 451d860cead90b64bbbab1639909594c, type: 3}
+  - {fileID: 1127992084609228112, guid: 34776a9356ed54141bf7fed4fded28a0, type: 3}
+  - {fileID: 1722164173232303198, guid: 942660f4ebcf9cd438f45122b0ad63eb, type: 3}
+  - {fileID: 8316334779356437779, guid: 35e087cfaa0f57244b67615777188d3e, type: 3}
+  grassCount: 280
+  grassTint: {r: 0.5, g: 0.5, b: 0.44, a: 1}
+  grassScale: {x: 0.9, y: 1.6}
+  treeScale: {x: 0.9, y: 1.4}
+  treesPerCluster: 4
+  clusterRadius: 9
+  treePositions:
+  - {x: -45, y: 45}
+  - {x: -28, y: 72}
+  - {x: -62, y: 88}
+  - {x: -95, y: 110}
+  - {x: -12, y: 105}
+  - {x: 14, y: 92}
+  - {x: 34, y: 72}
+  - {x: 55, y: 98}
+  wreckPrefab: {fileID: 5491432210558896199, guid: ab4b03631398b204fa684e80d1ebc355,
+    type: 3}
+  wreckPlacements:
+  - {x: -10, y: 60, z: 38}
+  - {x: -30, y: 210, z: 62}
+  - {x: -60, y: 140, z: 95}
+  wreckSmokeIndex: 0
+  cameraFov: 28
+  cameraDistance: 21
+  cameraHeight: 1.1
+  lookOffsetLeft: 3.6
+  lookHeight: 2
+  orbitAngle: 3
+  orbitPeriod: 60
+  ambientColor: {r: 0.24, g: 0.26, b: 0.28, a: 1}
+  sunColor: {r: 0.85, g: 0.8, b: 0.72, a: 1}
+  sunIntensity: 1.1
+  sunEuler: {x: 14, y: 120, z: 0}
+  fogColor: {r: 0.36, g: 0.38, b: 0.38, a: 1}
+  fogDensity: 0.008
+  hazeColor: {r: 0.42, g: 0.44, b: 0.44, a: 1}
+  hazeStrength: 0.9
+  groundColor: {r: 0.07, g: 0.075, b: 0.07, a: 1}
+  skyScrollSpeed: 0.003
+  exhaustScale: 0.3
+  exhaustAlpha: 0.35
+  smokePosition: {x: -40, y: 0, z: 110}

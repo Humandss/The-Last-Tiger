@@ -31,7 +31,7 @@ public class MissionManager : MonoBehaviour
     [Header("Phase 4 — 작전 완료 보고서")]
     [SerializeField] private MissionBriefingData missionCompleteData;
     [SerializeField] private float missionCompleteDelay = 3f;
-    [SerializeField] private string briefingSceneName = "BriefingScene";
+    [SerializeField] private string briefingSceneName = "TitleScene";   // 작전 완료 후 타이틀로
     [SerializeField] private float returnFadeDuration = 0.8f;
 
     [Header("킬 카운터 HUD")]

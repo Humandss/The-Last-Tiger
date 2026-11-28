@@ -78,6 +78,14 @@ public class CrewSubtitleOverlay : MonoBehaviour
         lineQueue.Clear();
     }
 
+    /// <summary>다른 전체 화면 UI(타이틀 등) 위에 자막을 띄워야 할 때 정렬 순서를 올린다.</summary>
+    public void SetSortingOrder(int order)
+    {
+        if (canvasRoot == null) BuildCanvas();
+        var canvas = canvasRoot.GetComponent<Canvas>();
+        if (canvas != null) canvas.sortingOrder = order;
+    }
+
     // ─────────────────────────────────────────────
     // 외부에서 호출 — 큐에 넣고 순서대로 출력
     public void ShowLine(string speaker, string line, float duration)
@@ -91,6 +99,15 @@ public class CrewSubtitleOverlay : MonoBehaviour
     /// 탄약고 폭발 등으로 모든 자막을 즉시 제거하고 이후 출력도 차단합니다.
     /// </summary>
     private bool _silenced = false;
+
+    /// <summary>대기 중·표시 중인 자막을 모두 지운다 (이후 출력은 계속 가능).</summary>
+    public void ClearAll()
+    {
+        lineQueue.Clear();
+        nextShowTime = 0f;
+        for (int i = entries.Count - 1; i >= 0; i--)
+            RemoveEntry(entries[i]);
+    }
 
     public void SilenceAll()
     {

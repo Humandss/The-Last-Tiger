@@ -111,7 +111,7 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
 
     private void Update()
     {
-        if (Input.GetKeyDown(toggleKey))
+        if (Input.GetKeyDown(toggleKey) && !PauseMenuUI.IsOpen && Time.timeScale > 0f)
             Toggle();
 
         if (overlayRoot != null && (Screen.width != lastScreenWidth || Screen.height != lastScreenHeight))

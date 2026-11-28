@@ -1,0 +1,60 @@
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+/// <summary>
+/// 씬 파일을 건드리지 않고 일시정지 메뉴를 붙이는 부트스트랩.
+/// - 게임 씬(MissionManager가 있는 씬) → PauseMenuUI 생성
+/// (타이틀 화면은 별도 TitleScene에 배치 — Tools ▸ Title ▸ Create Title Scene)
+/// </summary>
+public static class GameFlowBootstrap
+{
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    private static void Init()
+    {
+        SceneManager.sceneLoaded -= OnSceneLoaded;
+        SceneManager.sceneLoaded += OnSceneLoaded;
+    }
+
+    // 에디터에서 Play를 누를 때 이미 열려 있던 첫 씬은 sceneLoaded 경로를 타지 않을 수 있어서,
+    // 첫 씬 로드 직후(Awake 이후, Start 이전)에도 한 번 직접 확인한다. 중복 생성은 Setup에서 막는다.
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    private static void AfterFirstScene() => Setup("first scene");
+
+    // sceneLoaded는 씬 오브젝트의 Awake/OnEnable 이후, Start 이전에 호출된다.
+    private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+    {
+        if (mode != LoadSceneMode.Single) return;
+        Setup(scene.name);
+    }
+
+    private static void Setup(string reason)
+    {
+        if (Object.FindObjectOfType<MissionManager>() != null &&
+            Object.FindObjectOfType<PauseMenuUI>() == null)
+        {
+            new GameObject("PauseMenu").AddComponent<PauseMenuUI>();
+            Debug.Log($"[GameFlow] 일시정지 메뉴 생성 ({reason})");
+        }
+    }
+
+    public static void QuitGame()
+    {
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;
+#else
+        Application.Quit();
+#endif
+    }
+}
+
+/// <summary>
+/// 플레이어 조작 입력을 막아야 하는지 한 곳에서 판단한다.
+/// (전차 내부 오버레이 Tab / ESC 일시정지 메뉴 / 작전 지령·교범 등으로 시간이 멈춘 상태)
+/// </summary>
+public static class GameplayInput
+{
+    public static bool Blocked =>
+        PlayerCrewInteriorOverlay.IsInputCaptured ||
+        PauseMenuUI.IsOpen ||
+        Time.timeScale == 0f;
+}

@@ -63,7 +63,7 @@ public class GunnerController : TankGunner, ITankGunner
 
     private void Update()
     {
-        bool inputBlocked = PlayerCrewInteriorOverlay.IsInputCaptured;
+        bool inputBlocked = GameplayInput.Blocked;
 
         if (!inputBlocked)
         {

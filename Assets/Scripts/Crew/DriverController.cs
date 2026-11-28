@@ -183,7 +183,7 @@ public class DriverController : MonoBehaviour
 
     public void DriverHotKeys()
     {
-        if (PlayerCrewInteriorOverlay.IsInputCaptured) return;
+        if (GameplayInput.Blocked) return;
 
         if (Input.GetKeyDown(KeyCode.Space))
         {

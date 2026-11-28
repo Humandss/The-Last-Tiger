@@ -6282,7 +6282,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a6b3e47e3e324c64d8bb12aaf76af3af, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  toggleKey: 27
   introMinShow: 5
   customFont: {fileID: 0}
   bgColor: {r: 0.04, g: 0.04, b: 0.06, a: 0.93}
@@ -15223,7 +15222,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 92acc689df8624240acf11a397d8b770, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  briefingSceneName: BriefingScene
+  briefingSceneName: TitleScene
   fadeDelay: 1.5
   fadeDuration: 1.2
 --- !u!114 &1644377967
@@ -16323,6 +16322,11 @@ MonoBehaviour:
   tailSeconds: 0.3
   silenceHoldoffFrames: 8
   micWarmupSeconds: 0.15
+  reconnectInterval: 3
+  showStatusHud: 1
+  hudAnchoredPos: {x: 28, y: 28}
+  hudFontSize: 20
+  recognizeTimeout: 5
   logDebug: 1
 --- !u!1 &1753043216
 GameObject:
@@ -17666,7 +17670,7 @@ MonoBehaviour:
   missionCompleteData: {fileID: 11400000, guid: 5bf503e6e6d32494f87facfae6ad7611,
     type: 2}
   missionCompleteDelay: 2
-  briefingSceneName: BriefingScene
+  briefingSceneName: TitleScene
   returnFadeDuration: 0.8
   showKillCounter: 1
   killCounterColor: {r: 0.85, g: 0.72, b: 0.2, a: 1}

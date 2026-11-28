@@ -58,6 +58,7 @@ public class LoaderController : MonoBehaviour, ITankLoader
         reloadTimeMulSmoothed = Mathf.Lerp(reloadTimeMulSmoothed, reloadTimeMul, a);
 
         if (isAI) return;
+        if (PauseMenuUI.IsOpen || Time.timeScale == 0f) return;   // 일시정지 중 장전 입력 무시 (Tab 오버레이 중에는 기존처럼 허용)
 
         if (Input.GetKeyDown(KeyCode.R)) Load(LastSelectedAmmo);
         if (Input.GetKeyDown(KeyCode.Alpha1)) Load(AmmoType.AP);

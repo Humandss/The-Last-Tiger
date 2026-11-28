@@ -116,6 +116,9 @@ public class MissionBriefingUI : MonoBehaviour
             StartCoroutine(FadeAudio(_ambientSrc, 0f, data.ambientVolume, overlayFadeIn));
         }
 
+        // ⓪ 타이틀 화면이 떠 있으면 "출격"을 누를 때까지 대기 (BGM은 타이틀 뒤에서 재생)
+        while (TitleScreenUI.IsShowing) yield return null;
+
         // ① 암전 페이드인
         yield return FadeCg(_rootCg, 0f, 1f, overlayFadeIn);
 

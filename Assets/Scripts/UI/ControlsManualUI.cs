@@ -5,14 +5,14 @@ using UnityEngine.UI;
 
 /// <summary>
 /// 조작 교범 오버레이.
-/// - 게임 중 ESC로 토글 (보는 동안 일시정지)
+/// - ESC 일시정지 메뉴 / 타이틀 화면의 "조작 교범"에서 Open()으로 연다 (보는 동안 일시정지)
 /// - 게임 시작 작전지령 직후 1회 표시(OpenIntro)도 담당
 /// 씬에 하나 배치하고, MissionOrderUI가 OpenIntro로 호출한다.
+/// ESC 키 자체는 PauseMenuUI가 담당한다.
 /// </summary>
 public class ControlsManualUI : MonoBehaviour
 {
     [Header("입력")]
-    [SerializeField] private KeyCode toggleKey   = KeyCode.Escape;
     [SerializeField] private float   introMinShow = 5f;   // 게임 시작 표시 시 최소 유지(초)
 
     [Header("스타일")]
@@ -30,9 +30,12 @@ public class ControlsManualUI : MonoBehaviour
     private RectTransform _panelRect;
     private bool          _open;
     private bool          _busy;        // 페이드 중
-    private bool          _introMode;   // 게임 시작 1회 표시 중(ESC 토글 잠금)
     private Action        _onIntroClosed;
     private Text          _hintText;    // 마지막 안내 줄(모드에 따라 문구 변경)
+    private float         _prevTimeScale = 1f;   // 일반 열기 전 timeScale (닫을 때 복원)
+
+    /// <summary>교범이 열려 있거나 열고/닫는 중이면 true.</summary>
+    public bool IsOpen => _open || _busy;
 
     private void Awake()
     {
@@ -45,59 +48,66 @@ public class ControlsManualUI : MonoBehaviour
         _rootCg.gameObject.SetActive(false);
     }
 
-    private void Update()
-    {
-        if (_busy || _introMode) return;
-        if (!Input.GetKeyDown(toggleKey)) return;
-
-        if (_open) StartCoroutine(CloseRoutine(null));
-        else       StartCoroutine(OpenRoutine(false));
-    }
-
     /// <summary>게임 시작 작전지령 직후 1회 표시. 닫히면 onClosed 호출(게임 재개용).</summary>
     public void OpenIntro(Action onClosed)
     {
         _onIntroClosed = onClosed;
-        StartCoroutine(OpenRoutine(true));
+        StartCoroutine(OpenRoutine(true, null));
     }
 
-    private IEnumerator OpenRoutine(bool intro)
+    /// <summary>
+    /// 일반 열기(일시정지 메뉴·타이틀). ESC 또는 아무 키로 닫히고,
+    /// 닫힐 때 열기 전의 timeScale로 복원한 뒤 onClosed를 호출한다.
+    /// </summary>
+    public void Open(Action onClosed)
+    {
+        if (_open || _busy) return;
+        StartCoroutine(OpenRoutine(false, onClosed));
+    }
+
+    private IEnumerator OpenRoutine(bool intro, Action onClosed)
     {
         _busy      = true;
-        _introMode = intro;
         _open      = true;
+        _prevTimeScale = Time.timeScale;
         Time.timeScale = 0f;
 
         if (_hintText != null)
             _hintText.text = intro
-                ? "▸ 아무 키나 눌러 전투 개시 ◂\n<size=18><color=#9A948A>※ 전투 중 ESC로 이 교범을 다시 볼 수 있습니다</color></size>"
+                ? "▸ 아무 키나 눌러 전투 개시 ◂\n<size=18><color=#9A948A>※ 전투 중 ESC → 조작 교범에서 다시 볼 수 있습니다</color></size>"
                 : "▸ ESC 또는 아무 키로 닫기 ◂";
 
         _rootCg.gameObject.SetActive(true);
         yield return Fade(_rootCg, 0f, 1f, fadeDuration);
         _busy = false;
 
-        if (!intro) yield break;
+        if (intro)
+        {
+            // 게임 시작 표시: 최소 유지 시간 후 아무 키(음성 V 제외)
+            float t = 0f;
+            while (t < introMinShow) { t += Time.unscaledDeltaTime; yield return null; }
+        }
+        else
+        {
+            yield return null;   // 연 프레임의 입력이 바로 닫기로 처리되지 않도록
+        }
 
-        // 게임 시작 표시: 최소 유지 시간 후 아무 키(음성 V 제외)
-        float t = 0f;
-        while (t < introMinShow) { t += Time.unscaledDeltaTime; yield return null; }
         while (true)
         {
             if (Input.anyKeyDown && !Input.GetKey(KeyCode.V)) break;
             yield return null;
         }
-        yield return CloseRoutine(_onIntroClosed);
+        yield return CloseRoutine(intro ? _onIntroClosed : onClosed, intro);
     }
 
-    private IEnumerator CloseRoutine(Action onClosed)
+    private IEnumerator CloseRoutine(Action onClosed, bool intro)
     {
         _busy      = true;
-        _introMode = false;
         yield return Fade(_rootCg, 1f, 0f, fadeDuration);
         _rootCg.gameObject.SetActive(false);
         _open = false;
-        Time.timeScale = 1f;
+        // 인트로는 게임 시작이므로 항상 재개. 일반 열기는 이전 상태(일시정지 메뉴면 0) 유지.
+        Time.timeScale = intro ? 1f : _prevTimeScale;
         _busy = false;
         onClosed?.Invoke();
     }
@@ -185,7 +195,7 @@ public class ControlsManualUI : MonoBehaviour
 
         AddManualBorder(prect, 1000f, 760f, new Color(accentColor.r, accentColor.g, accentColor.b, 0.5f));
 
-        AddManualText(prect, "기밀 · 제4기갑군 — 기갑 승무원 제식 교범", dim,
+        AddManualText(prect, "기밀 · 제505중전차대대 — 기갑 승무원 제식 교범", dim,
                       baseFontSize - 8, TextAnchor.UpperCenter,
                       new Vector2(0f, 345f), new Vector2(940f, 26f));
 

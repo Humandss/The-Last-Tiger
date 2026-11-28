@@ -10,7 +10,7 @@ using UnityEngine.UI;
 public class PlayerDeathHandler : MonoBehaviour
 {
     [Header("씬 전환")]
-    [SerializeField] private string briefingSceneName = "BriefingScene";
+    [SerializeField] private string briefingSceneName = "TitleScene";   // 패배 시 타이틀로 (전시용: 다음 관람객)
     [SerializeField] private float  fadeDelay         = 1.5f;
     [SerializeField] private float  fadeDuration      = 1.2f;
 

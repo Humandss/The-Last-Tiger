@@ -45,7 +45,7 @@ public class CommanderController : MonoBehaviour
 
     private void Update()
     {
-        if (PlayerCrewInteriorOverlay.IsInputCaptured) return;
+        if (GameplayInput.Blocked) return;
 
         // 자유 시점 제거: V 키는 음성 PTT(VoiceRealtimeClient) 전용. 시점 토글 입력을 받지 않는다.
 
