@@ -549,9 +549,15 @@ public class XRayHitCam : MonoBehaviour
     private static Color StateColor(ModuleState s)
         => s == ModuleState.Destroyed ? DeadColor : s == ModuleState.Damaged ? DamagedColor : HealthyColor;
 
+    /// <summary>사람(승무원)인지. 프리팹에서 종류가 잘못 지정된 부품(예: T-34 Gun_Breech가 Loader)도 있어 이름으로 먼저 거른다</summary>
     private static bool IsCrew(ModuleDamageController m)
-        => m.Type == ModuleType.Gunner || m.Type == ModuleType.Driver || m.Type == ModuleType.Loader
-        || m.Type == ModuleType.Commander || m.Type == ModuleType.MachineGunner;
+    {
+        string n = m.name;
+        if (n.Contains("Track") || n.Contains("Breech") || n.Contains("Fuel") || n.Contains("Gun") && !n.Contains("Gunner")
+            || n.Contains("Engine") || n.Contains("Ammo") || n.Contains("Transmission")) return false;
+        return m.Type == ModuleType.Gunner || m.Type == ModuleType.Driver || m.Type == ModuleType.Loader
+            || m.Type == ModuleType.Commander || m.Type == ModuleType.MachineGunner;
+    }
 
     private static string ModuleKo(ModuleDamageController m)
     {
@@ -570,7 +576,7 @@ public class XRayHitCam : MonoBehaviour
             case ModuleType.Gunner:        return "포수";
             case ModuleType.Driver:        return "조종수";
             case ModuleType.Commander:     return "전차장";
-            case ModuleType.MachineGunner: return "기관총 사수";
+            case ModuleType.MachineGunner: return "무전수";   // 전방 기관총 사수 겸임
             case ModuleType.Ammo:          return "탄약고";
             case ModuleType.FuelTank:      return "연료탱크";
         }
@@ -578,7 +584,7 @@ public class XRayHitCam : MonoBehaviour
     }
 
     private static string StateWord(ModuleDamageController m, ModuleState s)
-        => IsCrew(m) ? (s == ModuleState.Destroyed ? "전사" : "부상") : (s == ModuleState.Destroyed ? "파괴" : "손상");
+        => IsCrew(m) ? (s == ModuleState.Destroyed ? "사망" : "부상") : (s == ModuleState.Destroyed ? "파괴" : "손상");   // 사람: 부상·사망 / 부품: 손상·파괴
 
     private static string ResultText(Record r, out bool kill)
     {

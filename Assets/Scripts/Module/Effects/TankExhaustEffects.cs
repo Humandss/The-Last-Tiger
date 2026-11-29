@@ -60,6 +60,20 @@ public class TankExhaustEffects : MonoBehaviour
     private float _curSize;
     private float _curSpeed;
 
+    public Transform[] ExhaustPoints => exhaustPoints;
+
+    /// <summary>시동을 걸 때처럼 진한 연기를 한 번에 뿜음 (컷씬용)</summary>
+    public void Burst(int count, Color color, float size)
+    {
+        if (_psList == null) return;
+        foreach (var ps in _psList)
+        {
+            if (ps == null) continue;
+            var ep = new ParticleSystem.EmitParams { startColor = color, startSize = size, applyShapeToPosition = true };
+            ps.Emit(ep, count);
+        }
+    }
+
     // ──────────────────────────────────────────────
     private void Start()
     {

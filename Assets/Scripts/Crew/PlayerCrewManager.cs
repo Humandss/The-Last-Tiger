@@ -206,19 +206,19 @@ public class PlayerCrewManager : TankCrewManagerBase
     public string GetCrewSeatLabel(ModuleType crewType)
     {
         if (crewType == ModuleType.Commander)
-            return "Player";
+            return "플레이어";
 
         if (playerRepairRoutine != null && repairingCrewType == crewType)
-            return "Repairing";
+            return "수리 중";
 
         if (playerSuppressionRoutine != null && suppressingCrewType == crewType)
-            return "Extinguishing";
+            return "소화 중";
 
         if (playerSwapRoutine != null && movingCrewType == crewType)
-            return $"Moving -> {GetSeatDisplayName(movingTargetSeat)}";
+            return $"이동 중 → {GetSeatDisplayName(movingTargetSeat)}";
 
         if (!playerAssignments.TryGetValue(crewType, out ModuleType seat))
-            return "Unassigned";
+            return "자리 없음";
 
         return GetSeatDisplayName(seat);
     }
@@ -411,9 +411,11 @@ public class PlayerCrewManager : TankCrewManagerBase
     {
         switch (seatType)
         {
-            case ModuleType.Driver: return "Driver";
-            case ModuleType.Gunner: return "Gunner";
-            case ModuleType.Loader: return "Loader";
+            case ModuleType.Commander: return "전차장";
+            case ModuleType.Driver: return "조종수";
+            case ModuleType.Gunner: return "포수";
+            case ModuleType.Loader: return "장전수";
+            case ModuleType.MachineGunner: return "무전수";
             default: return seatType.ToString();
         }
     }
@@ -422,16 +424,25 @@ public class PlayerCrewManager : TankCrewManagerBase
         if(who.Type != ModuleType.Driver && who.Type != ModuleType.Gunner &&
             who.Type != ModuleType.MachineGunner && who.Type != ModuleType.Loader ) return;
 
-        if (next == ModuleState.Destroyed) 
+        // 바로 말하지 않고 쌓아 둠: 피격 직후엔 전차장이 "피해 보고하라/점검해" → 탭(차내 점검)을 열 때 "포수 사망!" 등 보고
+        if (next == ModuleState.Destroyed && !_pendingReports.Contains(who.Type))
+            _pendingReports.Add(who.Type);
+    }
+
+    private readonly List<ModuleType> _pendingReports = new List<ModuleType>();
+
+    /// <summary>탭(승무원 창)을 열었을 때: 쌓인 승무원 사망 보고를 순서대로 말함</summary>
+    public void FlushCrewReports()
+    {
+        if (soundController == null) { _pendingReports.Clear(); return; }
+        foreach (var t in _pendingReports)
         {
-            if (who.Type == ModuleType.Driver) soundController.PlayDriverDeadCrewVoice();
-            else if (who.Type == ModuleType.MachineGunner) soundController.PlayMGDeadCrewVoice();
-            else if (who.Type == ModuleType.Gunner) soundController.PlayGunnerDeadCrewVoice();
-            else if (who.Type == ModuleType.Loader) soundController.PlayLoaderDeadCrewVoice();
-            else return;
+            if (t == ModuleType.Driver) soundController.PlayDriverDeadCrewVoice();
+            else if (t == ModuleType.MachineGunner) soundController.PlayMGDeadCrewVoice();
+            else if (t == ModuleType.Gunner) soundController.PlayGunnerDeadCrewVoice();
+            else if (t == ModuleType.Loader) soundController.PlayLoaderDeadCrewVoice();
         }
-
-
+        _pendingReports.Clear();
     }
     public override void OnCrewStateChanged(ModuleDamageController who, ModuleState prev, ModuleState next)
     {

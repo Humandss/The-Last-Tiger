@@ -78,5 +78,7 @@ public static class GameplayInput
     public static bool Blocked =>
         PlayerCrewInteriorOverlay.IsInputCaptured ||
         PauseMenuUI.IsOpen ||
+        BossCutscene.Active ||
+        IntroCutscene.Active ||
         Time.timeScale == 0f;
 }

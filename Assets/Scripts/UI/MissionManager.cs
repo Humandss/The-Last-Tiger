@@ -28,9 +28,21 @@ public class MissionManager : MonoBehaviour
     [SerializeField] private int          reinforcementCount = 6;
     [SerializeField] private float        spawnSpacing       = 30f;
 
+    [Header("Phase 3.5 — 최후의 적 (증원을 모두 잡으면 등장 컷씬 → 격파해야 작전 완료)")]
+    [SerializeField] private GameObject finalBossPrefab;               // IS-2 New
+    [SerializeField] private Transform  finalBossSpawn;                // 비우면 증원 출현 지점
+    [SerializeField] private float      finalBossDelay = 4f;           // 증원 전멸 후 지령까지
+    [SerializeField] private string     finalBossTitle = "IS-2 중전차";
+    [SerializeField] private string     finalBossSubtitle = "122mm D-25T 전차포  ·  정면 장갑 120mm";
+    [Tooltip("등장 음악 (비우면 Resources/Music/boss_is2). 컷씬 시작과 함께 한 번 재생")]
+    [SerializeField] private AudioClip  finalBossMusic;
+    [SerializeField, Range(0f, 1f)] private float finalBossMusicVolume = 0.7f;
+
     [Header("Phase 4 — 작전 완료 보고서")]
     [SerializeField] private MissionBriefingData missionCompleteData;
     [SerializeField] private float missionCompleteDelay = 3f;
+    [Tooltip("IS-2 격파 후 작전 지령(작전 완료)이 뜨기까지 인게임을 그대로 보여주는 시간(초)")]
+    [SerializeField] private float bossCompleteDelay = 8f;
     [SerializeField] private string briefingSceneName = "TitleScene";   // 작전 완료 후 타이틀로
     [SerializeField] private float returnFadeDuration = 0.8f;
 
@@ -51,10 +63,32 @@ public class MissionManager : MonoBehaviour
     private bool _phase3Done;
 
     private Text _counterText;
+    private bool _bossPhase, _bossDone;
+    private TankAIController _boss;
+    private AudioSource _bossMusic;
 
     // ── 초기화 ───────────────────────────────────────────
+    /// <summary>에디터 메뉴 "Tools ▸ Cutscene ▸ Preview IS-2 Entrance"가 남기는 표시 (Play 시작 시 정적 변수가 초기화되므로 PlayerPrefs)</summary>
+    public const string PreviewBossKey = "TLT_PreviewBossCutscene";
+    /// <summary>"Tools ▸ Cutscene ▸ Preview Game Start" 표시: 작전 지령·교범을 건너뛰고 시작 컷씬만</summary>
+    public const string PreviewIntroKey = "TLT_PreviewIntroCutscene";
+
     private void Start()
     {
+#if UNITY_EDITOR
+        if (PlayerPrefs.GetInt(PreviewBossKey, 0) == 1)
+        {
+            PlayerPrefs.DeleteKey(PreviewBossKey);
+            StartCoroutine(PreviewBossOnly());
+            return;
+        }
+        if (PlayerPrefs.GetInt(PreviewIntroKey, 0) == 1)
+        {
+            PlayerPrefs.DeleteKey(PreviewIntroKey);
+            StartCoroutine(PreviewIntroOnly());
+        }
+#endif
+        AmbushTreeCover.Build();   // 처음 T-34-76 종대를 숲 속에 숨김 → 움직이며 숲 밖으로 나옴
         SubscribeEnemies();
         _p1Target = enemyDestroyedHandlers.Count;
         Debug.Log($"[MissionManager] Phase1 추적 대상 {_p1Target}대");
@@ -205,17 +239,133 @@ public class MissionManager : MonoBehaviour
         if (_p3Killed >= _p3Target)
         {
             _phase3Done = true;
-            StartCoroutine(TriggerMissionComplete());
+            if (finalBossPrefab != null) StartCoroutine(TriggerFinalBoss());
+            else StartCoroutine(TriggerMissionComplete());
         }
     }
 
+    // ── Phase 3.5 — 최후의 적 등장 ───────────────────────
+    private IEnumerator TriggerFinalBoss()
+    {
+        if (_counterText != null) _counterText.gameObject.SetActive(false);
+        yield return new WaitForSeconds(finalBossDelay);
+
+        // 등장: 증원 출현 지점 가운데, 우리 전차를 바라보게
+        Transform at = finalBossSpawn != null ? finalBossSpawn : (spawnPoints != null && spawnPoints.Length > 0 ? spawnPoints[0] : null);
+        Vector3 pos = at != null ? at.position : transform.position;
+        var player = GameObject.FindWithTag("Player");
+        pos = FindClearSpawn(pos, at != null ? at.right : Vector3.right, player != null ? player.transform.position : pos + Vector3.forward);
+        Vector3 look = player != null ? Vector3.ProjectOnPlane(player.transform.position - pos, Vector3.up) : Vector3.forward;
+        var go = Instantiate(finalBossPrefab, pos, Quaternion.LookRotation(look.sqrMagnitude > 0.01f ? look.normalized : Vector3.forward));
+        _boss = go.GetComponent<TankAIController>();
+        if (_boss != null)
+        {
+            Action handler = OnBossKilled;
+            enemyDestroyedHandlers[_boss] = handler;
+            _boss.OnEnemyTankDestroyed += handler;
+        }
+        _bossPhase = true;
+
+        // 컷씬 → 끝나면 전차장 전투 준비 지시 + 목표 표시
+        var music = finalBossMusic != null ? finalBossMusic : Resources.Load<AudioClip>("Music/boss_is2");
+        if (music != null)
+        {
+            _bossMusic = gameObject.AddComponent<AudioSource>();
+            _bossMusic.clip = music;
+            _bossMusic.loop = true;   // 곡이 전투보다 짧아서 끊기지 않게 반복 (격파 후 페이드아웃)
+            _bossMusic.spatialBlend = 0f;
+            _bossMusic.volume = finalBossMusicVolume;
+            _bossMusic.ignoreListenerPause = false;
+            _bossMusic.Play();
+        }
+
+        bool done = false;
+        BossCutscene.Play(go.transform, finalBossTitle, finalBossSubtitle, () => done = true);
+        while (!done) yield return null;
+
+        // 컷씬 첫 장면(쌍안경)에서 전차장이 "젠장! 저건 무슨 괴물이야!" → 끝나면 전투 준비 지시
+        RadioFailureVoice.PlayLine("H-2_is2_ready", "전차장", "모두 신속히 전투 준비할 것!", "commander");
+        if (_counterText != null) _counterText.gameObject.SetActive(true);
+        RefreshCounter();
+    }
+
+#if UNITY_EDITOR
+    /// <summary>미리 보기: 작전 명령서·1~3단계를 건너뛰고 바로 IS-2 등장 (기존 적 전차는 숨김)</summary>
+    private IEnumerator PreviewIntroOnly()
+    {
+        yield return null;   // 다른 오브젝트의 Start가 먼저 돌게
+        foreach (var ui in FindObjectsByType<MissionOrderUI>(FindObjectsSortMode.None)) Destroy(ui.gameObject);
+        Time.timeScale = 1f;
+        if (ModuleDebugHUD.Instance != null) ModuleDebugHUD.Instance.show = true;
+        Debug.Log("[MissionManager] 시작 컷씬 미리 보기");
+        IntroCutscene.Play(null);
+    }
+
+    private IEnumerator PreviewBossOnly()
+    {
+        yield return null;   // 다른 오브젝트의 Start가 먼저 돌게
+        foreach (var ui in FindObjectsByType<MissionOrderUI>(FindObjectsSortMode.None)) Destroy(ui.gameObject);
+        foreach (var ai in FindObjectsByType<TankAIController>(FindObjectsSortMode.None)) ai.gameObject.SetActive(false);
+        Time.timeScale = 1f;
+        if (ModuleDebugHUD.Instance != null) ModuleDebugHUD.Instance.show = true;
+        TankStatusHUD.SetVisible(true);
+        if (showKillCounter && _counterText == null) BuildKillCounterHUD();
+        _phase1Done = _phase3Done = true;
+        finalBossDelay = 1.5f;
+        Debug.Log("[MissionManager] IS-2 등장 컷씬 미리 보기");
+        if (finalBossPrefab != null) StartCoroutine(TriggerFinalBoss());
+        else Debug.LogWarning("[MissionManager] finalBossPrefab이 비어 있어 미리 볼 수 없습니다.");
+    }
+#endif
+
+    /// <summary>
+    /// 기준 위치 주변에서 다른 전차(살아 있거나 잔해)와 6m 이상 떨어진 빈자리를 찾음. 옆으로 8·16m, 뒤로 10·20m 순으로 시도, NavMesh 위로 붙임.
+    /// </summary>
+    private static Vector3 FindClearSpawn(Vector3 basePos, Vector3 side, Vector3 player)
+    {
+        Vector3 back = Vector3.ProjectOnPlane(basePos - player, Vector3.up).normalized;
+        side = Vector3.ProjectOnPlane(side, Vector3.up).normalized;
+        if (side.sqrMagnitude < 0.01f) side = Vector3.Cross(Vector3.up, back);
+        var offsets = new[] { Vector3.zero, side * 8f, -side * 8f, back * 10f, side * 16f, -side * 16f, back * 10f + side * 8f, back * 10f - side * 8f, back * 20f };
+        foreach (var o in offsets)
+        {
+            Vector3 p = basePos + o;
+            if (UnityEngine.AI.NavMesh.SamplePosition(p, out var hit, 6f, UnityEngine.AI.NavMesh.AllAreas)) p = hit.position;
+            bool blocked = false;
+            foreach (var c in Physics.OverlapSphere(p + Vector3.up * 1.2f, 6f, ~0, QueryTriggerInteraction.Ignore))
+                if (c.GetComponentInParent<ModuleManager>() != null) { blocked = true; break; }
+            if (!blocked) return p;
+        }
+        return basePos;
+    }
+
+    private void OnBossKilled()
+    {
+        if (_bossDone) return;
+        _bossDone = true;
+        RefreshCounter();
+        if (_bossMusic != null && _bossMusic.isPlaying) StartCoroutine(FadeOutMusic(_bossMusic, 1.5f));
+        StartCoroutine(TriggerMissionComplete(bossCompleteDelay));   // 격파 후 잠시 전장을 그대로 보여준 뒤 작전 지령
+    }
+
+    private static IEnumerator FadeOutMusic(AudioSource src, float dur)
+    {
+        float v0 = src.volume;
+        for (float t = 0f; t < dur && src != null; t += Time.unscaledDeltaTime)
+        {
+            src.volume = v0 * (1f - t / dur);
+            yield return null;
+        }
+        if (src != null) src.Stop();
+    }
+
     // ── Phase 4 — 작전 완료 보고서 ───────────────────────
-    private IEnumerator TriggerMissionComplete()
+    private IEnumerator TriggerMissionComplete(float delay = -1f)
     {
         if (_counterText != null)
             _counterText.gameObject.SetActive(false);
 
-        yield return new WaitForSeconds(missionCompleteDelay);
+        yield return new WaitForSeconds(delay >= 0f ? delay : missionCompleteDelay);
 
         if (missionCompleteData == null)
         {
@@ -346,6 +496,8 @@ public class MissionManager : MonoBehaviour
 
         if (!_phase1Done)
             _counterText.text = $"◆ 격파  {_p1Killed} / {_p1Target}";
+        else if (_bossPhase)
+            _counterText.text = $"◆ IS-2 격파  {(_bossDone ? 1 : 0)} / 1";
         else
             _counterText.text = $"◆ 격파  {_p3Killed} / {_p3Target}";
     }

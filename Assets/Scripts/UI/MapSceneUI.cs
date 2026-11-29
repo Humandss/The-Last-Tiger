@@ -665,7 +665,7 @@ public class MapSceneUI : MonoBehaviour
             new Step { title = "방어선 돌파", meta = "1944. 7. 12   ·   민스크 서쪽",
                 lat = 54.05f, lon = 26.75f, zoom = 1.9f, front = new Vector4(1.10f, 1.75f, 1.05f, 0f), frontDate = "7월 12일", reveal = new[] { "eBreakthrough" }, pulseArrows = new[] { "eBreakthrough" },
                 subs = new[] { "젠장! 전투단과의 교신이 두절됐다!",
-                               "반복한다! 민스크 서쪽에서 적이 돌파했다!" } },
+                               "반복한다! 민스크 서쪽 방어선이 뚫렸다!" } },
             new Step { title = "탈출 지원 중지", meta = "1944. 7. 12 밤",
                 lat = 54.00f, lon = 27.40f, zoom = 1.4f, front = new Vector4(1.20f, 1.85f, 1.15f, 0f), frontDate = "7월 12일", reveal = new[] { "eRemnants" },
                 subs = new[] { "제4군 탈출로 확보 작전을 중지한다.",

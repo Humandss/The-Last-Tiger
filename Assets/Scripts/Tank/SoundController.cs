@@ -50,7 +50,7 @@ public abstract class SoundController : MonoBehaviour
         fireLoopSource.clip   = fireLoopClip;
         fireLoopSource.loop   = true;
         fireLoopSource.volume = fireLoopVolume;
-        fireLoopSource.spatialBlend = 1f;
+        if (!UseSpeedOfSound) fireLoopSource.spatialBlend = 1f;
         fireLoopSource.Play();
     }
 
@@ -64,10 +64,19 @@ public abstract class SoundController : MonoBehaviour
     {
         EnsureDedicatedAudioSources();
 
-        normalSource.spatialBlend = 1f;
-        normalSource.rolloffMode  = AudioRolloffMode.Logarithmic;
-        normalSource.minDistance  = normalSourceMinDist;
-        normalSource.maxDistance  = normalSourceMaxDist;
+        if (UseSpeedOfSound)
+        {
+            // 적 전차: 멀어도 작아서 안 들리지 않게, 대신 먹먹해지며 멀리서 들리는 느낌 (DistantAudio)
+            DistantAudio.Apply(normalSource, normalSourceMaxDist);
+            DistantAudio.ApplyNear(fireLoopSource);   // 불타는 소리는 가까이서만
+        }
+        else
+        {
+            normalSource.spatialBlend = 1f;
+            normalSource.rolloffMode  = AudioRolloffMode.Logarithmic;
+            normalSource.minDistance  = normalSourceMinDist;
+            normalSource.maxDistance  = normalSourceMaxDist;
+        }
 
         turretAudioSource.clip = turretMovingClip;
         turretAudioSource.loop = true;

@@ -64,6 +64,14 @@ public class MissionOrderUI : MonoBehaviour
         TankStatusHUD.SetVisible(false);
         BuildCanvas();
         _rootCg.alpha = 0f;
+
+        // 게임 시작 작전지령: 첫 프레임부터 완전히 검은 화면 (게임 화면이 잠깐이라도 비치지 않게)
+        // 검은 화면 → 작전 명령서 → 교범 → 시작 컷씬 순서. 컷씬이 시작되면 컷씬의 검은 화면이 이어받음
+        if (showManualAfterConfirm && manualUI != null)
+        {
+            BuildBlackout();
+            PlayerTankSoundController.HoldEngineStart = true;   // 시동은 시작 컷씬이 열릴 때
+        }
     }
 
     public event Action OnConfirmed;
@@ -117,11 +125,21 @@ public class MissionOrderUI : MonoBehaviour
         // 게임 시작 작전지령이면 교범을 띄우고, 교범이 닫힐 때 게임 재개
         if (showManualAfterConfirm && manualUI != null)
         {
-            manualUI.OpenIntro(() =>
-            {
-                OnConfirmed?.Invoke();
-                Destroy(gameObject);
-            });
+            // 교범을 닫는 순간 그 아래(검은 화면)에서 시작 컷씬이 시작 → 컷씬이 끝나면 게임 진행
+            bool intro = false;
+            manualUI.OpenIntro(
+                onClosed: () =>
+                {
+                    if (!intro) OnConfirmed?.Invoke();
+                    Destroy(gameObject);
+                },
+                onClosing: () =>
+                {
+                    var confirmed = OnConfirmed;
+                    intro = IntroCutscene.Play(() => confirmed?.Invoke());
+                    if (!intro) PlayerTankSoundController.HoldEngineStart = false;
+                    RemoveBlackout();   // 컷씬 화면(처음엔 검은색)이 이어받음. 컷씬이 없으면 교범이 걷히며 게임 화면
+                });
             yield break;   // timeScale 복구는 ControlsManualUI가 담당
         }
 
@@ -154,9 +172,7 @@ public class MissionOrderUI : MonoBehaviour
             logoImg.sprite         = data.logoSprite;
             logoImg.preserveAspect = true;
             logoImg.raycastTarget  = false;
-            logoImg.material = new Material(Shader.Find("UI/Default"));
-            logoImg.material.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.One);
-            logoImg.material.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.One);
+            logoImg.color          = new Color(1f, 1f, 1f, 0.92f);   // 투명 배경 엠블럼 (Model/order_emblem.png)
             _nextY -= size + 14f;
             yield return FadeInCg(logoCg, headerStagger);
             yield return new WaitForSecondsRealtime(headerStagger * 0.3f);
@@ -302,6 +318,29 @@ public class MissionOrderUI : MonoBehaviour
     }
 
     // ── 캔버스 빌드 ──────────────────────────────────────
+    private GameObject _blackout;
+
+    private void BuildBlackout()
+    {
+        _blackout = new GameObject("StartBlackout", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
+        var c = _blackout.GetComponent<Canvas>();
+        c.renderMode = RenderMode.ScreenSpaceOverlay;
+        c.sortingOrder = 19990;   // 작전 명령서(20000)·교범(20500) 바로 아래, 다른 HUD 위
+        var img = new GameObject("Black", typeof(RectTransform), typeof(Image));
+        img.transform.SetParent(_blackout.transform, false);
+        var r = (RectTransform)img.transform;
+        r.anchorMin = Vector2.zero; r.anchorMax = Vector2.one; r.offsetMin = r.offsetMax = Vector2.zero;
+        var im = img.GetComponent<Image>(); im.color = Color.black; im.raycastTarget = false;
+    }
+
+    private void RemoveBlackout()
+    {
+        if (_blackout != null) Destroy(_blackout);
+        _blackout = null;
+    }
+
+    private void OnDestroy() { RemoveBlackout(); PlayerTankSoundController.HoldEngineStart = false; }   // 미리 보기 등으로 지워져도 시동이 막히지 않게
+
     private void BuildCanvas()
     {
         var canvasGo = new GameObject("MissionOrderCanvas",

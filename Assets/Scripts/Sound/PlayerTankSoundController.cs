@@ -255,6 +255,21 @@ public class PlayerTankSoundController : SoundController
                 engineModule.OnStateChanged += OnEngineStateChanged;
         }
 
+        StartCoroutine(StartEngineWhenReady());
+        StartCoroutine(PlayStartupSequence());
+    }
+
+    /// <summary>게임 시작 때 작전 명령서·교범(검은 화면) 동안은 시동을 미루고, 시작 컷씬이 열릴 때 시동</summary>
+    public static bool HoldEngineStart;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetEngineHold() => HoldEngineStart = false;
+
+    private IEnumerator StartEngineWhenReady()
+    {
+        yield return null;   // 작전 명령서 Awake가 먼저 HoldEngineStart를 세우게
+        while (HoldEngineStart) yield return null;
+
         float startDelay = 0f;
         if (engineStartClip != null && engineOneShotSource != null)
         {
@@ -265,9 +280,7 @@ public class PlayerTankSoundController : SoundController
         {
             Debug.Log("[EngineSound] Start clip or one-shot source missing. Arming loop immediately.", this);
         }
-
-        StartCoroutine(ArmEngineLoopAfterStart(startDelay));
-        StartCoroutine(PlayStartupSequence());
+        yield return ArmEngineLoopAfterStart(startDelay);
     }
 
     protected override void Update()
@@ -648,15 +661,21 @@ public class PlayerTankSoundController : SoundController
 
     private IEnumerator PlayStartupSequence()
     {
-        // 게임이 일시정지 중이면(작전 지령 등) 해제될 때까지 대기
-        yield return new WaitUntil(() => Time.timeScale > 0f);
+        // 게임이 일시정지 중이면(작전 지령 등) 해제될 때까지, 시작 컷씬 중이면 끝날 때까지 대기
+        yield return new WaitUntil(() => Time.timeScale > 0f && !IntroCutscene.Active);
 
-        yield return PlayAndWait(commanderReadyClip, CrewSubtitleCue.CommanderReady);
+        // 시작 컷씬에서 전차장이 이미 "전투 준비"를 외쳤으면 나머지 승무원 보고부터
+        if (!IntroCutscene.CommanderLineDone)
+            yield return PlayAndWait(commanderReadyClip, CrewSubtitleCue.CommanderReady);
+        else
+            yield return new WaitForSeconds(0.5f);
         yield return PlayAndWait(driverReadyClip, CrewSubtitleCue.DriverReady);
         yield return PlayAndWait(gunnerReadyClip, CrewSubtitleCue.GunnerReady);
         yield return PlayAndWait(loaderReadyClip, CrewSubtitleCue.LoaderReady);
         StartupDone = true;
     }
+
+    public AudioClip CommanderReadyClip => commanderReadyClip;
 
     /// <summary>시작할 때 "전투 준비 완료" 대사들이 모두 끝났는지</summary>
     public bool StartupDone { get; private set; }
@@ -693,9 +712,12 @@ public class PlayerTankSoundController : SoundController
         StartCoroutine(PlayCrewVoiceWithRadioRoutine(clip, voiceVolume, 0f, cue));
     }
 
+    /// <summary>컷씬 동안 우리 승무원 무전을 잠시 막음 (적 컷씬에 독일어가 섞이지 않게)</summary>
+    public static bool CutsceneMute;
+
     public void PlayCrewVoicesWithRadio(AudioClip[] clips, float voiceVolume, CrewSubtitleCue cue)
     {
-        if (_crewSilenced) return; // 탄약고 폭발 후 차단
+        if (_crewSilenced || CutsceneMute) return; // 탄약고 폭발 후 차단 / 컷씬 중
 
         AudioClip clip = GetRandomClip(clips);
         if (clip == null) return;
@@ -728,11 +750,44 @@ public class PlayerTankSoundController : SoundController
     /// </summary>
     public void PlayCrewLineWithRadio(AudioClip clip, string subSpeaker, string subLine, string queueKey, float voiceVolume = 1f)
     {
-        if (_crewSilenced || clip == null) return;
+        if (_crewSilenced || CutsceneMute || clip == null) return;
         if (!voiceQueues.ContainsKey(queueKey)) voiceQueues[queueKey] = new Queue<QueuedVoice>();
         voiceQueues[queueKey].Enqueue(new QueuedVoice { clip = clip, volume = voiceVolume, cue = CrewSubtitleCue.None, speaker = queueKey, subSpeaker = subSpeaker, subLine = subLine });
         if (voiceQueueRoutines.ContainsKey(queueKey) && voiceQueueRoutines[queueKey] != null) return;
         voiceQueueRoutines[queueKey] = StartCoroutine(ProcessVoiceQueue(queueKey));
+    }
+
+    /// <summary>
+    /// 컷씬용 무전 대사: 우리 승무원 무전 막힘(CutsceneMute)과 상관없이 바로 재생. 무전 효과(클릭·필터)는 똑같이,
+    /// 느린 화면이어도 실제 시간 기준으로 맞춤. speakerColor로 화자 이름 색을 바꿀 수 있음 (적은 빨간색).
+    /// </summary>
+    public void PlayRadioLineDirect(AudioClip clip, string subSpeaker, string subLine, Color? speakerColor = null, float voiceVolume = 1f)
+    {
+        if (_crewSilenced || clip == null) return;
+        StartCoroutine(DirectRadioRoutine(clip, subSpeaker, subLine, speakerColor, voiceVolume));
+    }
+
+    private IEnumerator DirectRadioRoutine(AudioClip clip, string subSpeaker, string subLine, Color? speakerColor, float voiceVolume)
+    {
+        if (radioSnapshot != null) radioSnapshot.TransitionTo(transitionTime);
+        AudioClip onClip = GetRandomClip(radioOn);
+        if (onClip != null && normalSource != null)
+        {
+            normalSource.PlayOneShot(onClip, radioOnVolume);
+            yield return new WaitForSecondsRealtime(onClip.length);
+        }
+        if (useCrewSubtitles && subLine != null)
+            CrewSubtitleOverlay.GetOrCreate()?.ShowCutsceneLine(subSpeaker ?? "", subLine, Mathf.Max(1.2f, clip.length + 0.3f), speakerColor);
+        if (radioSource != null) radioSource.PlayOneShot(clip, voiceVolume);
+        else if (normalSource != null) normalSource.PlayOneShot(clip, voiceVolume);
+        yield return new WaitForSecondsRealtime(clip.length);
+        AudioClip offClip = GetRandomClip(radioOff);
+        if (offClip != null && normalSource != null)
+        {
+            normalSource.PlayOneShot(offClip, radioOffVolume);
+            yield return new WaitForSecondsRealtime(offClip.length);
+        }
+        if (normalSnapshot != null) normalSnapshot.TransitionTo(transitionTime);
     }
 
     private IEnumerator ProcessVoiceQueue(string speaker)
@@ -806,6 +861,7 @@ public class PlayerTankSoundController : SoundController
                                                       string subSpeaker = null, string subLine = null)
     {
         if (voiceClip == null) yield break;
+        while (CutsceneMute) yield return null;   // 컷씬이 끝난 뒤에 이어서 (대기열에 있던 대사)
 
         if (speaker != null) busySpeakers.Add(speaker);
 

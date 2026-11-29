@@ -239,7 +239,12 @@ public class BallisticManager : MonoBehaviour
 
         // 피격 사운드 — 모듈/장갑/지면/월드 어디든 명중 시 항상 재생
         // 분기 전에 호출해서 조기 return으로 누락되지 않게
-        shellSoundController.PlayHit(hit.point);
+        // 땅이면 흙 소리(고폭탄은 폭발+흙), 장갑·전차·그 밖은 쇳소리 "깡"
+        var hitProp = hit.collider.GetComponentInParent<PenetrableProp>();
+        if ((groundMask.value & layerBit) != 0 || (hitProp != null && !hitProp.metal))
+            shellSoundController.PlayGroundHit(hit.point, shell != null && shell.type == AmmoType.HE);   // 흙·나무·벽돌
+        else
+            shellSoundController.PlayHit(hit.point);
 
         if ((moduleMask.value & layerBit) != 0 && HandleModuleHit(hit, segDir, segLen, depth))
             return;
@@ -495,7 +500,9 @@ public class BallisticManager : MonoBehaviour
             return true;
         }
 
-        float cost = thicknessM * penCostPerMeter;
+        // 맵 소품은 재질에 따라 관통 비용을 조정 (속 빈 집·얇은 철판 등, PenetrableProp)
+        var prop = hit.collider.GetComponentInParent<PenetrableProp>();
+        float cost = thicknessM * penCostPerMeter * (prop != null ? prop.costMultiplier : 1f);
         pen -= cost;
 
         if (pen <= 0f)
@@ -539,6 +546,14 @@ public class BallisticManager : MonoBehaviour
 
         Vector3 probeStart = entryPoint + dirN * probeDist;
         if (col.Raycast(new Ray(probeStart, -dirN), out exitHit, probeDist * 1.5f))
+            return true;
+
+        // 두꺼운 물체(집·흙 둑·차량 등): 반대편 멀리서 거꾸로 쏴서 뒤쪽 겉면을 찾음 → 통과 두께 = 물체 전체 폭
+        // (위 두 방법은 0.4m보다 두꺼운 속 찬 콜라이더에서는 출구를 못 찾아 포탄이 거기서 멈춤)
+        // 맵 소품(PenetrableProp)만: 바위처럼 따로 설정 안 된 두꺼운 물체는 예전처럼 포탄을 막음
+        if (col.GetComponentInParent<PenetrableProp>() == null) return false;
+        Vector3 farStart = entryPoint + dirN * maxDist;
+        if (col.Raycast(new Ray(farStart, -dirN), out exitHit, maxDist))
             return true;
 
         return false;

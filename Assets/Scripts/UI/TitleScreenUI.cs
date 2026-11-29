@@ -24,8 +24,8 @@ public class TitleScreenUI : MonoBehaviour
 
     [Header("문구")]
     [SerializeField] private string gameTitle = "THE LAST TIGER";
-    [SerializeField] private string tagline   = "최후의 전차, 최후의 명령";
-    [SerializeField] private string unitLine  = "기밀 · 제5기갑사단 · 제505중전차대대";
+    [SerializeField] private string tagline   = "Panzerkampfwagen VI Tiger Ausf. H1";
+    [SerializeField] private string unitLine  = "GEHEIM · 5. Panzer-Division · s.Pz.Abt. 505";
 
     [Header("씬 흐름")]
     [Tooltip("출격 시 불러올 씬 (같은 씬 안에 브리핑이 있으면 씬 전환 없이 이어짐)")]
@@ -33,6 +33,9 @@ public class TitleScreenUI : MonoBehaviour
     [Tooltip("타이틀 배경 음악/앰비언스 (Create Title Scene 메뉴가 브리핑 씬의 앰비언스를 넣어 줌. 별도 BGM이 생기면 교체)")]
     [SerializeField] private AudioClip titleMusic;
     [SerializeField, Range(0f, 1f)] private float musicVolume = 0.35f;
+    [Tooltip("배경음악 (비우면 Resources/Title/title_bgm). 환경음 위에 잔잔하게 깔림")]
+    [SerializeField] private AudioClip bgmClip;
+    [SerializeField, Range(0f, 1f)] private float bgmVolume = 0.22f;
 
     [Header("출격 음성")]
     [Tooltip("출격 연출 때 전차장 음성. 비워두면 Resources/Title/depart_voice 를 자동으로 찾음")]
@@ -72,6 +75,7 @@ public class TitleScreenUI : MonoBehaviour
 
     private CanvasGroup       _cg;
     private AudioSource       _music;
+    private AudioSource       _bgm;
     private bool              _busyLeaving;   // 출격 시작 후 (음악 페이드인 중지)
     private readonly List<CanvasGroup> _departFade = new List<CanvasGroup>();   // 출격 연출 때 먼저 사라질 글자·메뉴
     private RectTransform     _scene;        // 켄 번스 대상(배경 레이어 묶음)
@@ -111,6 +115,17 @@ public class TitleScreenUI : MonoBehaviour
         Cursor.visible   = true;
 
         RuntimeUIKit.EnsureEventSystem();
+        var bgm = bgmClip != null ? bgmClip : Resources.Load<AudioClip>(ResDir + "title_bgm");
+        if (bgm != null)
+        {
+            _bgm = gameObject.AddComponent<AudioSource>();
+            _bgm.clip = bgm;
+            _bgm.loop = true;
+            _bgm.spatialBlend = 0f;
+            _bgm.volume = 0f;
+            _bgm.Play();
+            StartCoroutine(FadeInSource(_bgm, bgmVolume, 3f));   // 잔잔하게 천천히 들어옴
+        }
         if (titleMusic != null)
         {
             _music = gameObject.AddComponent<AudioSource>();
@@ -130,6 +145,17 @@ public class TitleScreenUI : MonoBehaviour
         IsShowing = false;
         foreach (var t in new[] { _softTex, _vGradTex, _hGradTex, _vignetteTex })
             if (t != null) Destroy(t);
+    }
+
+    private IEnumerator FadeInSource(AudioSource src, float target, float dur)
+    {
+        float t = 0f;
+        while (t < dur && src != null && !_busyLeaving)
+        {
+            t += Time.unscaledDeltaTime;
+            src.volume = target * Mathf.Clamp01(t / dur);
+            yield return null;
+        }
     }
 
     private IEnumerator FadeInMusic(float dur)
@@ -656,6 +682,7 @@ public class TitleScreenUI : MonoBehaviour
         }
 
         float startVol = _music != null ? _music.volume : 0f;
+        float bgmStart = _bgm != null ? _bgm.volume : 0f;
         while (t < fadeOut)
         {
             t += Time.unscaledDeltaTime;
@@ -663,6 +690,7 @@ public class TitleScreenUI : MonoBehaviour
             if (black != null) black.alpha = k;
             else               _cg.alpha = 1f - k;
             if (_music != null) _music.volume = startVol * (1f - k);
+            if (_bgm != null) _bgm.volume = bgmStart * (1f - k);
             yield return null;
         }
 
@@ -691,6 +719,7 @@ public class TitleScreenUI : MonoBehaviour
                     + (offClip != null ? offClip.length : 0f);
 
         if (_music != null) _music.volume *= 0.4f;      // 음성이 잘 들리게 음악을 낮춤
+        if (_bgm != null) _bgm.volume *= 0.4f;
         StartCoroutine(DepartVoiceRoutine(clip, onClip, offClip));
         return Time.unscaledTime + total + 0.1f;
     }

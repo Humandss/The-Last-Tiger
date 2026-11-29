@@ -49,7 +49,7 @@ public class CrewSubtitleManager : MonoBehaviour
     [SerializeField] private string ricochetedTextKr = "도탄!";
     [SerializeField] private string enemyInSightTextKr = "적 전차 발견!";
     [SerializeField] private string driverDeadTextKr = "조종수 사망!";
-    [SerializeField] private string mgDeadTextKr = "전방 사수 사망!";
+    [SerializeField] private string mgDeadTextKr = "무전수 사망!";   // 전방 기관총 사수 = 무전수 (티거에서 겸임)
     [SerializeField] private string gunnerDeadTextKr = "포수 사망!";
     [SerializeField] private string loaderDeadTextKr = "장전수 사망!";
 
@@ -72,6 +72,9 @@ public class CrewSubtitleManager : MonoBehaviour
         float showFor = Mathf.Max(minDisplaySeconds, duration);
         overlay.ShowLineNow(speaker, line, showFor);   // 승무원 무전: 겹치면 위로 쌓이며 흐려짐
     }
+
+    /// <summary>상황별 자막 문구 (컷씬에서 같은 문구를 쓰려고)</summary>
+    public bool TryGetLine(CrewSubtitleCue cue, out string speaker, out string line) => TryResolve(cue, out speaker, out line);
 
     private bool TryResolve(CrewSubtitleCue cue, out string speaker, out string line)
     {
@@ -142,7 +145,7 @@ public class CrewSubtitleManager : MonoBehaviour
                 return true;
             case CrewSubtitleCue.MGDead:
                 speaker = Fallback(commanderLabelKr, "전차장");
-                line = Fallback(mgDeadTextKr, "전방 사수 사망!!");
+                line = Fallback(mgDeadTextKr, "무전수 사망!");
                 return true;
             case CrewSubtitleCue.LoaderDead:
                 speaker = Fallback(commanderLabelKr, "전차장");

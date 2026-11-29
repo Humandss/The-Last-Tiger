@@ -7,6 +7,21 @@ using UnityEngine;
 /// </summary>
 public class TitleArtImportSettings : AssetPostprocessor
 {
+    /// <summary>타이틀 배경음악(title_bgm): 길어서 메모리에 다 풀지 않고 스트리밍</summary>
+    private void OnPreprocessAudio()
+    {
+        bool titleBgm = assetPath.StartsWith("Assets/Resources/Title/") && assetPath.Contains("title_bgm");
+        bool music = assetPath.StartsWith("Assets/Resources/Music/");
+        if (!titleBgm && !music) return;
+        var ai = (AudioImporter)assetImporter;
+        var s = ai.defaultSampleSettings;
+        s.loadType = AudioClipLoadType.Streaming;
+        s.compressionFormat = AudioCompressionFormat.Vorbis;
+        s.quality = 0.7f;
+        ai.defaultSampleSettings = s;
+        ai.loadInBackground = true;
+    }
+
     private void OnPreprocessTexture()
     {
         if (!assetPath.StartsWith("Assets/Resources/Title/")) return;

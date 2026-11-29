@@ -51,6 +51,8 @@ public class ZoomScopeOverlay : MonoBehaviour
 
         float t = cameraController.IsZooming ? Mathf.Lerp(0.35f, 1f, cameraController.ZoomAmount01) : 0f;
         float targetAlpha = t * maxOverlayAlpha;
+        // 컷씬 중엔 우리 쌍안경 화면을 즉시 숨김 (쌍안경을 든 채 컷씬에 들어가도 남지 않게)
+        if (BossCutscene.Active || IntroCutscene.Active) { canvasGroup.alpha = 0f; return; }
         canvasGroup.alpha = Mathf.MoveTowards(canvasGroup.alpha, targetAlpha, fadeSpeed * Time.deltaTime);
 
         RefreshLayout(false);
@@ -109,6 +111,18 @@ public class ZoomScopeOverlay : MonoBehaviour
         lastW = w;
         lastH = h;
 
+        if (vignetteImage != null)
+        {
+            if (vignetteImage.texture != null) Destroy(vignetteImage.texture);
+            vignetteImage.texture = VignetteFor(w, h, lensSizeRatio, lensGapRatio, lensSeparationRatio);
+        }
+
+        if (crosshairRoot != null)
+            crosshairRoot.anchoredPosition = Vector2.zero;
+    }
+
+    private static Texture2D VignetteFor(int w, int h, float lensSizeRatio, float lensGapRatio, float lensSeparationRatio)
+    {
         float shortSide = Mathf.Min(w, h);
         float lensSize = shortSide * lensSizeRatio;
         float lensRadius = lensSize * 0.5f;
@@ -119,12 +133,46 @@ public class ZoomScopeOverlay : MonoBehaviour
         float sepByRatio = shortSide * lensSeparationRatio;
         float sep = Mathf.Max(radiusX * 0.75f, sepByRatio);
         float softN = Mathf.Clamp(0.07f + (gap / Mathf.Max(1f, shortSide)) * 0.3f, 0.05f, 0.14f);
+        return BuildBinocularVignetteTexture(w, h, radiusX, radiusY, sep, softN);
+    }
 
-        if (vignetteImage != null)
-            vignetteImage.texture = BuildBinocularVignetteTexture(w, h, radiusX, radiusY, sep, softN);
+    /// <summary>
+    /// 게임에서 쓰는 것과 똑같은 쌍안경 화면(렌즈 가림막 + 가운데 십자선)을 parent 아래에 하나 더 만듦 (컷씬용).
+    /// 씬에 ZoomScopeOverlay가 있으면 그 설정값을 그대로 씀. 만든 텍스처는 owned에 담아 돌려줌 (호출한 쪽에서 정리).
+    /// </summary>
+    public static CanvasGroup BuildView(Transform parent, System.Collections.Generic.List<Object> owned)
+    {
+        var src = FindObjectOfType<ZoomScopeOverlay>(true);
+        float size = src != null ? src.lensSizeRatio : 1.10f, gap = src != null ? src.lensGapRatio : 0.01f, sep = src != null ? src.lensSeparationRatio : 0.20f;
+        float alpha = src != null ? src.maxOverlayAlpha : 0.70f;
+        Color cross = src != null ? src.crosshairColor : new Color(1f, 1f, 1f, 0.75f);
 
-        if (crosshairRoot != null)
-            crosshairRoot.anchoredPosition = Vector2.zero;
+        var root = new GameObject("BinocularView", typeof(RectTransform), typeof(CanvasGroup));
+        root.transform.SetParent(parent, false);
+        var rr = (RectTransform)root.transform;
+        rr.anchorMin = Vector2.zero; rr.anchorMax = Vector2.one; rr.offsetMin = rr.offsetMax = Vector2.zero;
+        var cg = root.GetComponent<CanvasGroup>();
+        cg.alpha = alpha; cg.interactable = false; cg.blocksRaycasts = false;
+
+        var v = new GameObject("Vignette", typeof(RectTransform), typeof(RawImage));
+        v.transform.SetParent(root.transform, false);
+        var vr = (RectTransform)v.transform;
+        vr.anchorMin = Vector2.zero; vr.anchorMax = Vector2.one; vr.offsetMin = vr.offsetMax = Vector2.zero;
+        var vi = v.GetComponent<RawImage>();
+        vi.raycastTarget = false;
+        vi.texture = VignetteFor(Screen.width, Screen.height, size, gap, sep);
+        owned?.Add(vi.texture);
+
+        var c = new GameObject("CenterCrosshair", typeof(RectTransform), typeof(RawImage));
+        c.transform.SetParent(root.transform, false);
+        var cr = (RectTransform)c.transform;
+        cr.anchorMin = cr.anchorMax = cr.pivot = new Vector2(0.5f, 0.5f);
+        cr.sizeDelta = new Vector2(64f, 64f);
+        var ci = c.GetComponent<RawImage>();
+        ci.raycastTarget = false;
+        ci.texture = BuildCrosshairTexture(64, 64, 2, cross);
+        owned?.Add(ci.texture);
+        return cg;
     }
 
     private RectTransform CreateCrosshairRoot(Transform parent)
@@ -227,5 +275,7 @@ public class ZoomScopeOverlay : MonoBehaviour
     {
         if (crosshairTexture != null)
             Destroy(crosshairTexture);
+        if (vignetteImage != null && vignetteImage.texture != null)
+            Destroy(vignetteImage.texture);
     }
 }

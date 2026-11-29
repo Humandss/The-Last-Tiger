@@ -101,12 +101,24 @@ public class CrewSubtitleOverlay : MonoBehaviour
     /// 바로 띄우는 자막 (승무원 무전용). 이미 떠 있는 줄은 위로 밀려 올라가며 점점 흐려지고,
     /// 새 줄이 맨 아래에 나온다. ShowLine(순서대로 하나씩)과 달리 앞 줄이 끝나길 기다리지 않는다.
     /// </summary>
-    public void ShowLineNow(string speaker, string line, float duration)
+    public void ShowLineNow(string speaker, string line, float duration, Color? speakerColorOverride = null)
+    {
+        if (_silenced) return;
+        if (BossCutscene.Active || IntroCutscene.Active) return;   // 컷씬 중엔 컷씬 대사(ShowCutsceneLine)만
+        if (string.IsNullOrWhiteSpace(line)) return;
+        DisplayLine(speaker, line, duration, stacked: true, speakerColorOverride);
+    }
+
+    /// <summary>컷씬 전용 자막 (컷씬 중에도 표시)</summary>
+    public void ShowCutsceneLine(string speaker, string line, float duration, Color? speakerColorOverride = null)
     {
         if (_silenced) return;
         if (string.IsNullOrWhiteSpace(line)) return;
-        DisplayLine(speaker, line, duration, stacked: true);
+        DisplayLine(speaker, line, duration, stacked: true, speakerColorOverride);
     }
+
+    /// <summary>적 화자 이름 색</summary>
+    public static readonly Color EnemySpeakerColor = new Color(0.95f, 0.25f, 0.22f, 1f);
 
     /// <summary>
     /// 탄약고 폭발 등으로 모든 자막을 즉시 제거하고 이후 출력도 차단합니다.
@@ -131,12 +143,12 @@ public class CrewSubtitleOverlay : MonoBehaviour
     }
 
     // 실제 화면에 추가
-    private void DisplayLine(string speaker, string line, float duration, bool stacked = false)
+    private void DisplayLine(string speaker, string line, float duration, bool stacked = false, Color? speakerColorOverride = null)
     {
         if (canvasRoot == null) BuildCanvas();
 
         SubtitleEntry e = CreateEntry();
-        string hex = ColorUtility.ToHtmlStringRGB(speakerColor);
+        string hex = ColorUtility.ToHtmlStringRGB(speakerColorOverride ?? speakerColor);
         e.text.text = $"<color=#{hex}>{speaker}:</color> {line}";
 
         // 줄바꿈되는 긴 자막은 높이만큼 위 줄을 더 밀어 올린다
@@ -168,7 +180,7 @@ public class CrewSubtitleOverlay : MonoBehaviour
     private void Update()
     {
         // 큐에서 순서대로 꺼내 표시
-        if (lineQueue.Count > 0 && Time.unscaledTime >= nextShowTime)
+        if (lineQueue.Count > 0 && Time.unscaledTime >= nextShowTime && !BossCutscene.Active && !IntroCutscene.Active)   // 컷씬 중엔 대기했다가 끝나면 이어서
         {
             var q = lineQueue.Dequeue();
             DisplayLine(q.speaker, q.line, q.duration);

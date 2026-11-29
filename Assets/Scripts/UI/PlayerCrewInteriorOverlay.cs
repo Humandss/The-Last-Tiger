@@ -201,14 +201,14 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
 
     private void BuildHeader(RectTransform panel)
     {
-        Text title = CreateText("Title", panel, "TANK STATUS", 30, TextAnchor.MiddleCenter, titleColor);
+        Text title = CreateText("Title", panel, "전차 상태", 30, TextAnchor.MiddleCenter, titleColor);
         title.rectTransform.anchorMin = new Vector2(0f, 1f);
         title.rectTransform.anchorMax = new Vector2(1f, 1f);
         title.rectTransform.pivot     = new Vector2(0.5f, 1f);
         title.rectTransform.anchoredPosition = new Vector2(0f, -24f);
         title.rectTransform.sizeDelta = new Vector2(-40f, 34f);
 
-        Text hint = CreateText("Hint", panel, "TAB TO CLOSE", 14, TextAnchor.MiddleCenter, labelColor);
+        Text hint = CreateText("Hint", panel, "TAB 키로 닫기", 14, TextAnchor.MiddleCenter, labelColor);
         hint.rectTransform.anchorMin = new Vector2(0f, 1f);
         hint.rectTransform.anchorMax = new Vector2(1f, 1f);
         hint.rectTransform.pivot     = new Vector2(0.5f, 1f);
@@ -242,7 +242,7 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
         bodyFitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
         bodyFitter.verticalFit   = ContentSizeFitter.FitMode.Unconstrained;
 
-        RectTransform crewColumn = CreateColumn(body.transform, "CREW");
+        RectTransform crewColumn = CreateColumn(body.transform, "승무원");
 
         GameObject dividerGo = new GameObject("Divider", typeof(RectTransform), typeof(Image));
         dividerGo.transform.SetParent(body.transform, false);
@@ -255,7 +255,7 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
         dividerLayout.flexibleWidth  = 0f;
         dividerLayout.flexibleHeight = 1f;
 
-        RectTransform moduleColumn = CreateColumn(body.transform, "MODULE");
+        RectTransform moduleColumn = CreateColumn(body.transform, "부품");
 
         BuildCrewColumn(crewColumn);
         BuildModuleColumn(moduleColumn);
@@ -291,12 +291,12 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
 
     private void BuildCrewColumn(RectTransform column)
     {
-        AddCrewRow(column, "Commander", ModuleType.Commander, 0);
-        AddCrewRow(column, "Gunner",         ModuleType.Gunner,    0);
-        AddCrewRow(column, "Loader",         ModuleType.Loader,    0);
-        AddCrewRow(column, "Driver",         ModuleType.Driver,    0);
+        AddCrewRow(column, "전차장", ModuleType.Commander, 0);
+        AddCrewRow(column, "포수",           ModuleType.Gunner,    0);
+        AddCrewRow(column, "장전수",         ModuleType.Loader,    0);
+        AddCrewRow(column, "조종수",         ModuleType.Driver,    0);
         AddDividerLine(column, "DriverToMGLine");
-        AddCrewRow(column, "Machine Gunner", ModuleType.MachineGunner, 0);
+        AddCrewRow(column, "무전수",         ModuleType.MachineGunner, 0);
     }
 
     private void AddCrewRow(RectTransform parent, string label, ModuleType type, int indexWithinType)
@@ -339,7 +339,7 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
         nameLayout.flexibleWidth = 1f;
         nameLayout.minWidth      = 180f;
 
-        Text valueText = CreateText(label + "Value", row.transform, "OK", 19, TextAnchor.MiddleRight, normalColor);
+        Text valueText = CreateText(label + "Value", row.transform, "정상", 19, TextAnchor.MiddleRight, normalColor);
         valueText.horizontalOverflow = HorizontalWrapMode.Overflow;
         valueText.verticalOverflow   = VerticalWrapMode.Truncate;
         LayoutElement valueLayout = valueText.gameObject.AddComponent<LayoutElement>();
@@ -369,12 +369,12 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
 
     private void BuildModuleColumn(RectTransform column)
     {
-        AddSectionHeader(column, "Damaged",   damagedColor);
+        AddSectionHeader(column, "손상",   damagedColor);
         for (int i = 0; i < 6; i++)
             damagedRows.Add(AddModuleRow(column, "DamagedRow" + i));
 
         AddSpacer(column, 10f);
-        AddSectionHeader(column, "Destroyed", destroyedColor);
+        AddSectionHeader(column, "파괴", destroyedColor);
         for (int i = 0; i < 6; i++)
             destroyedRows.Add(AddModuleRow(column, "DestroyedRow" + i));
     }
@@ -442,11 +442,11 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
         footerLayout.childForceExpandWidth  = true;
         footerLayout.childForceExpandHeight = false;
 
-        actionTitleText = CreateText("ActionTitle", footer.transform, "STATUS", 16, TextAnchor.MiddleLeft, titleColor);
+        actionTitleText = CreateText("ActionTitle", footer.transform, "상태", 16, TextAnchor.MiddleLeft, titleColor);
         actionTitleText.gameObject.AddComponent<LayoutElement>().preferredHeight = 22f;
 
         selectionText = CreateText("SelectionText", footer.transform,
-            "Click crew to reassign.  Click a module to repair.", 18, TextAnchor.MiddleLeft, labelColor);
+            "승무원을 클릭하면 자리 교대, 부품을 클릭하면 수리합니다.", 18, TextAnchor.MiddleLeft, labelColor);
         selectionText.gameObject.AddComponent<LayoutElement>().preferredHeight = 24f;
 
         // 화재 진압 버튼 행
@@ -463,10 +463,10 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
         suppressLayout.childForceExpandHeight = false;
         suppressionButtonsRow.AddComponent<LayoutElement>().preferredHeight = 40f;
 
-        suppressDriverButton = CreateSuppressionButton(suppressionButtonsRow.transform, "Driver",          ModuleType.Driver);
-        suppressGunnerButton = CreateSuppressionButton(suppressionButtonsRow.transform, "Gunner",          ModuleType.Gunner);
-        suppressLoaderButton = CreateSuppressionButton(suppressionButtonsRow.transform, "Loader",          ModuleType.Loader);
-        suppressMGButton     = CreateSuppressionButton(suppressionButtonsRow.transform, "MG",  ModuleType.MachineGunner);
+        suppressDriverButton = CreateSuppressionButton(suppressionButtonsRow.transform, "조종수", ModuleType.Driver);
+        suppressGunnerButton = CreateSuppressionButton(suppressionButtonsRow.transform, "포수",   ModuleType.Gunner);
+        suppressLoaderButton = CreateSuppressionButton(suppressionButtonsRow.transform, "장전수", ModuleType.Loader);
+        suppressMGButton     = CreateSuppressionButton(suppressionButtonsRow.transform, "무전수", ModuleType.MachineGunner);
 
         suppressionButtonsRow.SetActive(false);
     }
@@ -577,7 +577,7 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
             string roleLabel = (assignedSeat != ModuleType.Commander)
                 ? GetSeatDisplayName(assignedSeat)
                 : GetSeatDisplayName(crew);
-            options.Add(($"Assign {roleLabel} ({dur:0.0}s)", () =>
+            options.Add(($"{roleLabel} 배치 ({dur:0.0}초)", () =>
             {
                 crewManager.StartPlayerRepair(capturedCrew, module);
                 HideModulePopup();
@@ -686,13 +686,13 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
                 // 모듈 미설정 크루는 살아있는 것으로 간주
                 if (row.type == ModuleType.Commander)
                 {
-                    row.valueText.text  = "Player";
+                    row.valueText.text  = "플레이어";
                     row.valueText.color = normalColor;
                     if (row.button != null) row.button.interactable = false;
                 }
                 else
                 {
-                    row.valueText.text  = crewManager != null ? crewManager.GetCrewSeatLabel(row.type) : "OK";
+                    row.valueText.text  = crewManager != null ? crewManager.GetCrewSeatLabel(row.type) : "정상";
                     row.valueText.color = normalColor;
                     if (row.button != null) row.button.interactable = true;
                 }
@@ -702,14 +702,14 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
 
             if (crewManager != null && crewManager.IsPlayerRepairInProgress && crewManager.RepairingCrewType == row.type)
             {
-                string moduleName = crewManager.RepairingModule != null ? crewManager.RepairingModule.PartName : "Module";
-                row.valueText.text  = $"Repairing: {moduleName}";
+                string moduleName = crewManager.RepairingModule != null ? PartKo(crewManager.RepairingModule) : "부품";
+                row.valueText.text  = $"수리 중: {moduleName}";
                 row.valueText.color = damagedColor;
                 if (row.button != null) row.button.interactable = false;
             }
             else if (crewManager != null && crewManager.IsPlayerSuppressionInProgress && crewManager.SuppressingCrewType == row.type)
             {
-                row.valueText.text  = "Extinguishing";
+                row.valueText.text  = "소화 중";
                 row.valueText.color = fireColor;
                 if (row.button != null) row.button.interactable = false;
             }
@@ -721,7 +721,7 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
             }
             else if (module.State == ModuleState.Destroyed)
             {
-                row.valueText.text  = "KIA";
+                row.valueText.text  = "사망";
                 row.valueText.color = destroyedColor;
                 if (row.button != null) row.button.interactable = false;
             }
@@ -733,7 +733,7 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
             }
             else
             {
-                string seatLabel = crewManager != null ? crewManager.GetCrewSeatLabel(row.type) : "OK";
+                string seatLabel = crewManager != null ? crewManager.GetCrewSeatLabel(row.type) : "정상";
                 bool isReassigned = crewManager != null
                     && crewManager.GetAssignedSeatForCrew(row.type) != row.type
                     && crewManager.GetAssignedSeatForCrew(row.type) != ModuleType.Commander;
@@ -761,8 +761,8 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
             else if (module.State == ModuleState.Damaged) damaged.Add(module);
         }
 
-        ApplyModuleList(damagedRows,   damaged,   damagedColor,   "None");
-        ApplyModuleList(destroyedRows, destroyed, destroyedColor, "None");
+        ApplyModuleList(damagedRows,   damaged,   damagedColor,   "없음");
+        ApplyModuleList(destroyedRows, destroyed, destroyedColor, "없음");
     }
 
     private void ApplyModuleList(List<ModuleRowUI> rows, List<ModuleDamageController> values, Color activeColor, string emptyText)
@@ -778,7 +778,7 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
                     && crewManager.IsPlayerRepairInProgress
                     && crewManager.RepairingModule == module;
                 string repairSuffix = isBeingRepaired
-                    ? $" ← {GetCurrentRoleLabel(crewManager.RepairingCrewType)} ({crewManager.PlayerRepairSecondsRemaining:0.0}s)"
+                    ? $" ← {GetCurrentRoleLabel(crewManager.RepairingCrewType)} ({crewManager.PlayerRepairSecondsRemaining:0.0}초)"
                     : string.Empty;
                 row.text.text     = BuildModuleRowLabel(module) + repairSuffix;
                 row.text.color    = isBeingRepaired ? normalColor : activeColor;
@@ -815,13 +815,13 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
                 ? crewManager.MaxSuppression - crewManager.SuppressionCount
                 : 0;
 
-            actionTitleText.text  = "FIRE EXTINGUISHING";
+            actionTitleText.text  = "화재 진압";
             actionTitleText.color = fireColor;
 
             if (crewManager != null && crewManager.IsPlayerSuppressionInProgress)
-                selectionText.text = $"{crewManager.SuppressingCrewType} extinguishing... ({crewManager.PlayerSuppressionSecondsRemaining:0.0}s)  [{remaining}/{crewManager.MaxSuppression} remaining]";
+                selectionText.text = $"{GetSeatDisplayName(crewManager.SuppressingCrewType)} 소화 중… ({crewManager.PlayerSuppressionSecondsRemaining:0.0}초)  [남은 소화기 {remaining}/{crewManager.MaxSuppression}]";
             else
-                selectionText.text = $"Assign a crew to extinguish the fire.  [{remaining}/{(crewManager != null ? crewManager.MaxSuppression : 3)} remaining]";
+                selectionText.text = $"불을 끌 승무원을 지정하세요.  [남은 소화기 {remaining}/{(crewManager != null ? crewManager.MaxSuppression : 3)}]";
 
             suppressionButtonsRow?.SetActive(true);
             SetButtonState(suppressDriverButton, crewManager != null && crewManager.CanAssignFireSuppression(ModuleType.Driver));
@@ -833,12 +833,12 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
 
         // 기본 상태
         suppressionButtonsRow?.SetActive(false);
-        actionTitleText.text  = "STATUS";
+        actionTitleText.text  = "상태";
         actionTitleText.color = titleColor;
 
         int suppressLeft = crewManager != null ? crewManager.MaxSuppression - crewManager.SuppressionCount : 3;
         int maxSuppress  = crewManager != null ? crewManager.MaxSuppression : 3;
-        selectionText.text = $"Click crew to reassign.  Click a module to repair.  [Extinguisher: {suppressLeft}/{maxSuppress}]";
+        selectionText.text = $"승무원을 클릭하면 자리 교대, 부품을 클릭하면 수리합니다.  [소화기 {suppressLeft}/{maxSuppress}]";
     }
 
     // ── Actions ──────────────────────────────────────────────────
@@ -905,9 +905,7 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
     {
         if (module == null) return string.Empty;
 
-        string label = string.IsNullOrWhiteSpace(module.PartName)
-            ? module.Type.ToString()
-            : module.PartName;
+        string label = PartKo(module);
 
         return module.State == ModuleState.Damaged
             ? $"- {label} ({Mathf.RoundToInt(module.Hp01 * 100f)}%)"
@@ -958,12 +956,35 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
     {
         switch (seatType)
         {
-            case ModuleType.Driver:       return "Driver";
-            case ModuleType.Gunner:       return "Gunner";
-            case ModuleType.Loader:       return "Loader";
-            case ModuleType.MachineGunner: return "Machine Gunner";
-            default:                      return seatType.ToString();
+            case ModuleType.Commander:     return "전차장";
+            case ModuleType.Driver:        return "조종수";
+            case ModuleType.Gunner:        return "포수";
+            case ModuleType.Loader:        return "장전수";
+            case ModuleType.MachineGunner: return "무전수";
+            default:                       return seatType.ToString();
         }
+    }
+
+    /// <summary>부품 이름(프리팹의 영어 partName)을 한글로</summary>
+    private static string PartKo(ModuleDamageController m)
+    {
+        if (m == null) return "";
+        string n = string.IsNullOrWhiteSpace(m.PartName) ? m.Type.ToString() : m.PartName;
+        string side = n.Contains("Left") ? "좌측 " : n.Contains("Right") ? "우측 " : "";
+        if (n.Contains("Turret Ammo")) return "포탑 탄약고";
+        if (n.Contains("Breech"))      return "포 폐쇄기";
+        if (n.Contains("Track"))       return side + "궤도";
+        if (n.Contains("Fuel"))        return side + "연료탱크";
+        if (n.Contains("Machine Gunner")) return "무전수";
+        if (n.Contains("Gunner"))      return "포수";
+        if (n.Contains("Ammo"))        return "탄약고";
+        if (n.Contains("Engine"))      return "엔진";
+        if (n.Contains("Transmission")) return "변속기";
+        if (n.Contains("Gun"))         return "주포";
+        if (n.Contains("Commander"))   return "전차장";
+        if (n.Contains("Driver"))      return "조종수";
+        if (n.Contains("Loader"))      return "장전수";
+        return n;
     }
 
     private void Toggle()
@@ -976,7 +997,11 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
         IsInputCaptured = next;
 
         if (!next) HideAllPopups();
-        else RefreshUI();
+        else
+        {
+            RefreshUI();
+            if (crewManager != null) crewManager.FlushCrewReports();   // 차내를 점검할 때 "포수 사망!" 등 보고
+        }
     }
 
     private RectTransform CreateImageRect(string name, Transform parent, Vector2 anchor, Vector2 size, Color color)

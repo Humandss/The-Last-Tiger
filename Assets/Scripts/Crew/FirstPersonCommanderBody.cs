@@ -45,10 +45,18 @@ public class FirstPersonCommanderBody : MonoBehaviour
     private bool _built, _failed;
     private readonly System.Collections.Generic.List<Material> _mats = new System.Collections.Generic.List<Material>();
 
+    /// <summary>컷씬 동안 1인칭 몸을 숨김 (시작 컷씬에서 3인칭 전차장이 대신 보임)</summary>
+    public static bool HiddenByCutscene;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics() => HiddenByCutscene = false;
+
     private void LateUpdate()
     {
         if (_failed) return;
         if (!_built) { TryBuild(); if (!_built) return; }
+        if (_root != null && _root.gameObject.activeSelf == HiddenByCutscene) _root.gameObject.SetActive(!HiddenByCutscene);
+        if (HiddenByCutscene) return;
         if (_root == null || _cc == null || _cc.Cam == null) return;
 
         Transform cam = _cc.Cam.transform;

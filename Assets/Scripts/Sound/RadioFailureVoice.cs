@@ -90,6 +90,15 @@ public static class RadioFailureVoice
         Play(snd, NotUnderstood, ref _lastParseIdx, "commander");
     }
 
+    /// <summary>한 줄 무전 대사 (음성 파일이 없으면 자막만)</summary>
+    public static void PlayLine(string file, string speaker, string text, string queueKey)
+    {
+        var snd = FindPlayerSound();
+        var clip = Resources.Load<AudioClip>("Voice/Situations/" + file);
+        if (snd != null && clip != null) snd.PlayCrewLineWithRadio(clip, speaker, text, queueKey);
+        else CrewSubtitleOverlay.GetOrCreate()?.ShowLineNow(speaker, text, Mathf.Max(2.5f, text.Length * 0.09f));
+    }
+
     private static void Play(PlayerTankSoundController snd, Line[] lines, ref int lastIdx, string queueKey)
     {
         int idx = Random.Range(0, lines.Length);

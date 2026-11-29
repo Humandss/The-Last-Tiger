@@ -51,6 +51,12 @@ public class CenterDotOverlay : MonoBehaviour
         if (overlayRoot == null) return;
         if (dotGroup == null || reloadText == null) ResolveUiRefs();
 
+        // 컷씬 중엔 가운데 조준점·재장전 표시 전체를 숨김
+        bool cutscene = BossCutscene.Active || IntroCutscene.Active;
+        var rootCanvas = overlayRoot.GetComponent<Canvas>();
+        if (rootCanvas != null && rootCanvas.enabled == cutscene) rootCanvas.enabled = !cutscene;
+        if (cutscene) return;
+
         bool hide = hideWhileZooming && cameraController != null && cameraController.IsZooming;
         if (dotGroup != null && dotGroup.activeSelf == hide)
             dotGroup.SetActive(!hide);

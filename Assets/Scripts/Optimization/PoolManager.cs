@@ -54,7 +54,8 @@ public class PoolManager : MonoBehaviour
 
     // ── Sound Pool API ──────────────────────────────────────
 
-    public void PlaySound(AudioClip clip, Vector3 position, float volume = 1f)
+    /// <param name="range">들리는 거리 종류: Far(포성·폭발, 멀리까지) / Impact(장갑 피격, 1~2km) / Short(도탄 등, 200m)</param>
+    public void PlaySound(AudioClip clip, Vector3 position, float volume = 1f, DistantAudio.Range range = DistantAudio.Range.Far)
     {
         if (clip == null) return;
 
@@ -63,26 +64,27 @@ public class PoolManager : MonoBehaviour
         if (delay < minSoundDelay)
         {
             // 즉시 재생 — AudioSource 바로 할당
-            PlayImmediate(clip, position, volume);
+            PlayImmediate(clip, position, volume, range);
         }
         else
         {
             // 딜레이 중에는 AudioSource를 점유하지 않음
             // → evict(강제 반환)로 소리가 취소되는 문제 방지
-            StartCoroutine(CoPlayDelayed(clip, position, volume, delay));
+            StartCoroutine(CoPlayDelayed(clip, position, volume, delay, range));
         }
     }
 
-    private IEnumerator CoPlayDelayed(AudioClip clip, Vector3 position, float volume, float delay)
+    private IEnumerator CoPlayDelayed(AudioClip clip, Vector3 position, float volume, float delay, DistantAudio.Range range)
     {
         yield return new WaitForSeconds(delay);
-        PlayImmediate(clip, position, volume);
+        PlayImmediate(clip, position, volume, range);
     }
 
-    private void PlayImmediate(AudioClip clip, Vector3 position, float volume)
+    private void PlayImmediate(AudioClip clip, Vector3 position, float volume, DistantAudio.Range range)
     {
         AudioSource source = GetAudioSource();
         if (source == null) return;
+        DistantAudio.Configure(source, range);
 
         source.transform.position = position;
         source.clip   = clip;
@@ -136,7 +138,7 @@ public class PoolManager : MonoBehaviour
         GameObject obj = new GameObject("PooledAudioSource");
         obj.transform.SetParent(transform);
         AudioSource source = obj.AddComponent<AudioSource>();
-        source.spatialBlend = 1f;
+        DistantAudio.Apply(source);   // 포탄 착탄·폭발: 3D 방향 + 완만한 감쇠 + 거리 따라 먹먹하게
         obj.SetActive(false);
         return source;
     }
@@ -152,6 +154,13 @@ public class PoolManager : MonoBehaviour
     }
 
     // ── GameObject Pool API ─────────────────────────────────
+
+    // 꺼낼 때마다 +1. 늦게 도착한 ReturnDelayed가 "이미 다시 꺼내 쓰는 중인" 오브젝트를 돌려보내는 버그 방지
+    private readonly Dictionary<GameObject, int> spawnGeneration = new Dictionary<GameObject, int>();
+
+    /// <summary>현재 몇 번째로 꺼내 쓰는 중인지 (EffectFader 등이 늦은 반납을 막을 때 사용)</summary>
+    public int GetGeneration(GameObject instance)
+        => instance != null && spawnGeneration.TryGetValue(instance, out int g) ? g : 0;
 
     public GameObject Spawn(GameObject prefab, Vector3 position, Quaternion rotation)
     {
@@ -183,6 +192,7 @@ public class PoolManager : MonoBehaviour
         }
 
         obj.transform.SetPositionAndRotation(position, rotation);
+        spawnGeneration[obj] = GetGeneration(obj) + 1;
         obj.SetActive(true);
         return obj;
     }
@@ -204,6 +214,9 @@ public class PoolManager : MonoBehaviour
             prefabToPool.Add(prefab, queue);
         }
 
+        // 이미 반납된(꺼져 있는) 오브젝트를 또 넣으면 큐에 두 번 들어가 두 이펙트가 한 오브젝트를 나눠 쓰게 됨
+        if (!instance.activeSelf) return;
+
         instance.SetActive(false);
         queue.Enqueue(instance);
     }
@@ -211,7 +224,7 @@ public class PoolManager : MonoBehaviour
     public void ReturnDelayed(GameObject instance, float delay)
     {
         if (instance == null) return;
-        StartCoroutine(CoReturnDelayed(instance, delay));
+        StartCoroutine(CoReturnDelayed(instance, delay, GetGeneration(instance)));
     }
 
     private GameObject CreateInstance(GameObject prefab)
@@ -221,9 +234,11 @@ public class PoolManager : MonoBehaviour
         return obj;
     }
 
-    private IEnumerator CoReturnDelayed(GameObject instance, float delay)
+    private IEnumerator CoReturnDelayed(GameObject instance, float delay, int generation)
     {
         yield return new WaitForSeconds(delay);
+        if (instance == null) yield break;
+        if (GetGeneration(instance) != generation) yield break;   // 그 사이 다시 꺼내 쓰는 중 → 돌려보내지 않음
         Return(instance);
     }
 }

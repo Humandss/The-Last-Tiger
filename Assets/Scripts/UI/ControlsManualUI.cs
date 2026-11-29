@@ -30,7 +30,8 @@ public class ControlsManualUI : MonoBehaviour
     private RectTransform _panelRect;
     private bool          _open;
     private bool          _busy;        // 페이드 중
-    private Action        _onIntroClosed;
+    private Action        _onIntroClosed, _onIntroClosing;
+    private Image         _darkImg;
     private Text          _hintText;    // 마지막 안내 줄(모드에 따라 문구 변경)
     private float         _prevTimeScale = 1f;   // 일반 열기 전 timeScale (닫을 때 복원)
 
@@ -48,10 +49,14 @@ public class ControlsManualUI : MonoBehaviour
         _rootCg.gameObject.SetActive(false);
     }
 
-    /// <summary>게임 시작 작전지령 직후 1회 표시. 닫히면 onClosed 호출(게임 재개용).</summary>
-    public void OpenIntro(Action onClosed)
+    /// <summary>
+    /// 게임 시작 작전지령 직후 1회 표시 (완전히 검은 배경). 닫히면 onClosed 호출(게임 재개용).
+    /// onClosing: 키를 눌러 닫기 시작하는 순간 호출 (교범이 걷히기 전에 아래에서 시작 컷씬을 준비)
+    /// </summary>
+    public void OpenIntro(Action onClosed, Action onClosing = null)
     {
         _onIntroClosed = onClosed;
+        _onIntroClosing = onClosing;
         StartCoroutine(OpenRoutine(true, null));
     }
 
@@ -77,6 +82,7 @@ public class ControlsManualUI : MonoBehaviour
                 ? "▸ 아무 키나 눌러 전투 개시 ◂\n<size=18><color=#9A948A>※ 전투 중 ESC → 조작 교범에서 다시 볼 수 있습니다</color></size>"
                 : "▸ ESC 또는 아무 키로 닫기 ◂";
 
+        if (_darkImg != null) _darkImg.color = intro ? new Color(0f, 0f, 0f, 1f) : bgColor;   // 게임 시작 때는 완전한 검은 화면
         _rootCg.gameObject.SetActive(true);
         yield return Fade(_rootCg, 0f, 1f, fadeDuration);
         _busy = false;
@@ -97,6 +103,7 @@ public class ControlsManualUI : MonoBehaviour
             if (Input.anyKeyDown && !Input.GetKey(KeyCode.V)) break;
             yield return null;
         }
+        if (intro) { var closing = _onIntroClosing; _onIntroClosing = null; closing?.Invoke(); }
         yield return CloseRoutine(intro ? _onIntroClosed : onClosed, intro);
     }
 
@@ -149,6 +156,7 @@ public class ControlsManualUI : MonoBehaviour
         StretchFull(darkGo.GetComponent<RectTransform>());
         var darkImg            = darkGo.GetComponent<Image>();
         darkImg.color          = bgColor;
+        _darkImg               = darkImg;
         darkImg.raycastTarget  = false;
 
         // 스캔라인

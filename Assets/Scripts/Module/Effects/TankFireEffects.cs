@@ -75,7 +75,7 @@ public class TankFireEffects : TankEffectsManager
         {
             WreckEffectManager.Instance?.Unregister(fireInstance);
             fireInstance.transform.SetParent(null);
-            PoolManager.Instance.Return(fireInstance);
+            EffectFader.FadeOutAndReturn(fireInstance, 2.0f);   // 갑자기 사라지지 않고 점점 작아지며 꺼짐
         }
         fireInstance = null;
 
@@ -101,6 +101,7 @@ public class TankFireEffects : TankEffectsManager
         Vector3 spawnPos = t.TransformPoint(localOffset);
 
         fireInstance = PoolManager.Instance.Spawn(firePrefab, spawnPos, Quaternion.identity);
+        EffectFader.FadeIn(fireInstance, 1.5f);                   // 작게 붙어서 점점 커짐
 
         if (followParent)
             fireInstance.transform.SetParent(t, worldPositionStays: true);

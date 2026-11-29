@@ -70,6 +70,7 @@ public class TitleStage3D : MonoBehaviour
         BuildHatch();
         BuildVegetation();
         BuildWrecks();
+        BuildVillage();
         BuildEffects();
         BuildCamera(width, height);
         UpdateCamera(0f);
@@ -323,7 +324,7 @@ public class TitleStage3D : MonoBehaviour
         Transform parent = _turret != null ? _turret : _tank;
         var hinge = new GameObject("HatchHinge").transform;
         hinge.SetParent(parent, false);
-        Vector3 hingeTank = new Vector3(_cfg.commanderHipLocal.x, 2.84f, _cfg.commanderHipLocal.z - 0.34f);
+        Vector3 hingeTank = new Vector3(_cfg.commanderHipLocal.x, 2.76f, _cfg.commanderHipLocal.z - 0.34f);   // 큐폴라 위에 붙게 (2.84 → 2.76)
         hinge.position = _tank.TransformPoint(hingeTank);
         hinge.rotation = _tank.rotation;
         hinge.localRotation = hinge.localRotation * HatchOpen;
@@ -558,6 +559,91 @@ public class TitleStage3D : MonoBehaviour
             }
         }
         holder.SetActive(true);
+    }
+
+    // ── 배경 마을 ────────────────────────────────────────
+    // 모델 재질 이름 → 색 (Tools/make_village_models.py의 Map_* 와 같음)
+    private static readonly Dictionary<string, Color> PropColors = new Dictionary<string, Color>
+    {
+        { "Map_Wood", new Color(0.40f, 0.31f, 0.21f) }, { "Map_Plank", new Color(0.45f, 0.38f, 0.28f) }, { "Map_Roof", new Color(0.30f, 0.28f, 0.24f) },
+        { "Map_Dome", new Color(0.30f, 0.36f, 0.32f) }, { "Map_Iron", new Color(0.12f, 0.12f, 0.12f) }, { "Map_Glass", new Color(0.06f, 0.07f, 0.08f) },
+        { "Map_Frame", new Color(0.78f, 0.76f, 0.68f) }, { "Map_Brick", new Color(0.42f, 0.22f, 0.17f) }, { "Map_Sail", new Color(0.62f, 0.58f, 0.50f) },
+        { "Map_Rust", new Color(0.27f, 0.15f, 0.10f) }, { "Map_Plaster", new Color(0.62f, 0.58f, 0.50f) }, { "Map_Charred", new Color(0.09f, 0.08f, 0.07f) },
+        { "Map_Dunkelgelb", new Color(0.50f, 0.44f, 0.29f) }, { "Map_Tire", new Color(0.07f, 0.07f, 0.07f) }, { "Map_Canvas", new Color(0.35f, 0.35f, 0.26f) },
+        { "Map_Sand", new Color(0.46f, 0.41f, 0.29f) }, { "Map_Drum", new Color(0.20f, 0.23f, 0.18f) }, { "Map_Birch", new Color(0.82f, 0.80f, 0.74f) },
+        { "Map_Helmet", new Color(0.22f, 0.25f, 0.22f) }, { "Map_Dirt", new Color(0.24f, 0.19f, 0.13f) },
+    };
+    private readonly Dictionary<string, Material> _propMats = new Dictionary<string, Material>();
+
+    /// <summary>
+    /// 전차 뒤 안개 속의 벨라루스 마을: 멀리 성당과 풍차의 윤곽, 통나무집 몇 채, 무너진 벽돌 건물, 길 따라 멀어지는 전신주.
+    /// 앞쪽 왼편에는 대전차 장애물과 철조망. 카메라는 -z에서 +z를 보고, 전차는 화면 오른쪽이라 왼쪽·가운데 뒤에 배치.
+    /// </summary>
+    private void BuildVillage()
+    {
+        if (!_cfg.showVillage) return;
+        var holder = new GameObject("TitleVillage").transform;
+        holder.SetParent(transform, false);
+
+        // (모델, x, z, 방향, 크기)
+        var items = new (string name, float x, float z, float yaw, float scale)[]
+        {
+            ("Church",   -34f, 150f, 200f, 1.15f),
+            ("Windmill", -62f, 128f, 150f, 1.1f),
+            ("Izba",     -44f, 112f, 160f, 1f), ("Izba", -24f, 122f, 205f, 1.05f), ("Izba", -10f, 134f, 185f, 0.95f), ("Izba", -58f, 96f, 140f, 1f),
+            ("Barn",      12f, 142f, 170f, 1f),
+            ("BrickRuin", -18f, 96f, 15f, 1f),
+            ("WaysideCross", -12f, 70f, 180f, 1f),
+            ("TelegraphPole", -9f, 26f, 75f, 1f), ("TelegraphPole", -13f, 50f, 75f, 1f), ("TelegraphPole", -17f, 74f, 75f, 1f),
+            ("TelegraphPole", -21f, 98f, 75f, 1f), ("TelegraphPole", -25f, 122f, 75f, 1f), ("TelegraphPole", -29f, 146f, 75f, 1f),
+            ("Hedgehog", -15f, 17f, 20f, 1f), ("Hedgehog", -21f, 22f, 80f, 1.05f), ("Hedgehog", -27f, 16f, 50f, 0.95f), ("Hedgehog", -33f, 24f, 10f, 1f),
+            ("BarbedWire", -18f, 31f, 6f, 1f), ("BarbedWire", -26.4f, 31.6f, -4f, 1f), ("BarbedWire", -34.8f, 30.8f, 8f, 1f),
+            // 티거 뒤쪽 진지 (전차 바로 뒤는 가려지므로 화면 오른쪽 가장자리와 전차 왼쪽 뒤로)
+            ("Supplies", 10.5f, 26f, 30f, 1f), ("Truck", 13.5f, 43f, 205f, 1f), ("Tent", 15.5f, 60f, 250f, 1f), ("Flak88", 19f, 82f, 190f, 1f), ("Dugout", 25f, 98f, 200f, 1f),
+            ("Kubelwagen", -9.5f, 19f, 140f, 1f), ("Sandbags", -8f, 36f, 180f, 1f), ("Pak40", -8f, 36.5f, 185f, 1f),
+            ("Grave", -3.5f, 50f, 0f, 1f), ("Grave", -1f, 50.5f, 5f, 1f), ("Grave", 1.6f, 50f, -4f, 1f),
+        };
+        foreach (var it in items)
+        {
+            var prefab = Resources.Load<GameObject>("Title/Props/" + it.name);
+            if (prefab == null) continue;   // 모델이 없으면 그냥 건너뜀
+            var go = Instantiate(prefab, holder);
+            go.name = "Title_" + it.name;
+            go.transform.localPosition = new Vector3(it.x, 0f, it.z);
+            go.transform.localRotation = Quaternion.Euler(0f, it.yaw, 0f);
+            go.transform.localScale = Vector3.one * it.scale;
+            foreach (var c in go.GetComponentsInChildren<Collider>()) SafeDestroy(c);
+            foreach (var r in go.GetComponentsInChildren<Renderer>())
+            {
+                var mats = r.sharedMaterials;
+                for (int i = 0; i < mats.Length; i++) mats[i] = PropMat(mats[i] != null ? mats[i].name : "");
+                r.sharedMaterials = mats;
+            }
+        }
+
+        // 마을 한 곳에서 피어오르는 연기 (불탄 집)
+        if (_cfg.smokePrefab != null)
+        {
+            var smoke = Instantiate(_cfg.smokePrefab, holder);
+            smoke.transform.localPosition = new Vector3(-24f, 3f, 122f);
+            smoke.transform.rotation = Quaternion.identity;
+            smoke.transform.localScale = Vector3.one * 1.6f;
+        }
+    }
+
+    private Material PropMat(string name)
+    {
+        name = name.Replace(" (Instance)", "");
+        if (_propMats.TryGetValue(name, out var m)) return m;
+        var lit = _cfg.groundMaterial != null ? _cfg.groundMaterial.shader : Shader.Find("Universal Render Pipeline/Lit");
+        m = new Material(lit) { name = name + "_Title" };
+        Color c = PropColors.TryGetValue(name, out var col) ? col : new Color(0.35f, 0.3f, 0.24f);
+        m.SetColor("_BaseColor", c * _cfg.villageTint);
+        m.SetFloat("_Smoothness", 0.05f);
+        m.SetFloat("_Metallic", 0f);
+        _ownedMats.Add(m);
+        _propMats[name] = m;
+        return m;
     }
 
     // ── 전차장 ───────────────────────────────────────────

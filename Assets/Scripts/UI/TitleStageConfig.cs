@@ -54,6 +54,12 @@ public class TitleStageConfig : ScriptableObject
         new Vector2( -6f, 92f),
     };
 
+    [Header("배경 마을 (Resources/Title/Props 모델)")]
+    [Tooltip("전차 뒤 안개 속에 마을(성당·풍차·통나무집·전신주)과 앞쪽 대전차 장애물을 놓을지")]
+    public bool showVillage = true;
+    [Tooltip("마을 모델 밝기 (어스름한 분위기에 맞게 어둡게)")]
+    [Range(0.1f, 1f)] public float villageTint = 0.5f;
+
     [Header("격파된 전차 잔해")]
     public GameObject wreckPrefab;
     [Tooltip("잔해 배치: x, z = 전차 기준 위치(m), y = 방향(도)")]

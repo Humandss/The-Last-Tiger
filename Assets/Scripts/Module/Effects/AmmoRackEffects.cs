@@ -154,6 +154,7 @@ public class AmmoRackEffects : TankEffectsManager
         Vector3 spawnPos = t.TransformPoint(localOffset);
 
         smokeInstance = PoolManager.Instance.Spawn(ammoSmokePrefab, spawnPos, Quaternion.identity);
+        EffectFader.FadeIn(smokeInstance, 2.5f);                  // 연기는 더 천천히 피어오름
 
         if (followParent)
             smokeInstance.transform.SetParent(t, worldPositionStays: true);
@@ -162,30 +163,13 @@ public class AmmoRackEffects : TankEffectsManager
     }
 
 
+    /// <summary>불·연기를 점점 작아지게 끄고, 남은 입자가 사라지면 풀로 반납 (EffectFader)</summary>
     private void StopVfxSlow(GameObject vfx)
     {
         if (!vfx) return;
-
-        float maxLife = 0f;
-
-        var psList = vfx.GetComponentsInChildren<ParticleSystem>(true);
-        foreach (var ps in psList)
-        {
-            var main = ps.main;
-            maxLife = Mathf.Max(maxLife, main.startLifetime.constantMax);
-
-            // 남은 파티클만 자연 소멸
-            ps.Stop(withChildren: true, stopBehavior: ParticleSystemStopBehavior.StopEmitting);
-        }
-
-        // 트레일 잔상
-        float maxTrail = 0f;
-        var trails = vfx.GetComponentsInChildren<TrailRenderer>(true);
-        foreach (var tr in trails) maxTrail = Mathf.Max(maxTrail, tr.time);
-
-        float delay = Mathf.Max(fadeOutSeconds, maxLife, maxTrail) + destroyBuffer;
+        WreckEffectManager.Instance?.Unregister(vfx);
         vfx.transform.SetParent(null);
-        PoolManager.Instance.ReturnDelayed(vfx, delay);
+        EffectFader.FadeOutAndReturn(vfx, Mathf.Max(1.5f, fadeOutSeconds));
     }
 
     private void StartAmmoPopLoop()
@@ -231,6 +215,7 @@ public class AmmoRackEffects : TankEffectsManager
         Vector3 spawnPos = t.TransformPoint(localOffset);
 
         fireInstance = PoolManager.Instance.Spawn(ammoFirePrefab, spawnPos, Quaternion.identity);
+        EffectFader.FadeIn(fireInstance, 1.5f);
 
         if (followParent)
             fireInstance.transform.SetParent(t, worldPositionStays: true);
