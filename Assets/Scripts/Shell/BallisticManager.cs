@@ -14,6 +14,7 @@ public class BallisticManager : MonoBehaviour
     [Header("Refs")]
     private ShellSoundController shellSoundController;
     [SerializeField] private ShellData shell;
+    public ShellData Shell => shell;
     [SerializeField] private GameObject explosionPrefab;
 
     [Header("Impact Decals")]
@@ -101,8 +102,8 @@ public class BallisticManager : MonoBehaviour
     private float lifeTime = 0f;
 
     public static event Action OnEnemyPenetrated;
-    public static event Action OnEnemyRicocheted;   
-    public static event Action OnEnemyNoPenetration; 
+    public static event Action OnEnemyRicocheted;
+    public static event Action OnEnemyNoPenetration;
 
     public int Id => id;
 
@@ -342,6 +343,16 @@ public class BallisticManager : MonoBehaviour
         CameraController.cameraInstance.TriggerHitShake(segDir, intensity);
     }
 
+    /// <summary>맞은 전차의 차체를 포탄 운동량만큼 출렁이게 함 (TankBodySway). fraction = 전달되는 운동량 비율</summary>
+    private void RockTarget(ArmorManager zone, Vector3 segDir, float fraction)
+    {
+        if (zone == null || shell == null) return;
+        var sway = zone.GetComponentInParent<TankBodySway>();
+        if (sway == null) return;
+        if (shell.type == AmmoType.HE) fraction *= 1.4f;      // 고폭탄은 폭풍이 차체를 더 밂
+        sway.Hit(segDir, shell.projectileMass, velocity.magnitude, fraction);
+    }
+
     private bool HandleArmorHit(RaycastHit hit, Vector3 segDir, float cosToNormal, float angleToNormal, ArmorManager zone)
     {
         float ricTh = zone.GetRicochetThresholdDeg(shell.baseRicochetAngleDeg);
@@ -349,8 +360,10 @@ public class BallisticManager : MonoBehaviour
         {
             Debug.Log($"[RICOCHET] zone={zone.zoneName} angle={angleToNormal:0.0} threshold={ricTh:0.0}");
             SpawnImpactDecal(hit, ImpactType.Ricochet);
+            RockTarget(zone, segDir, 0.35f);           // 스치며 튕김: 일부만 전달 (튕기기 전 속도 기준)
             HandleRicochet(hit, segDir);
             if (isPlayerShell) OnEnemyRicocheted?.Invoke();
+            XRayHitCam.NotifyArmorRicochet(id, isPlayerShell, zone, hit.point, segDir, hit.normal, velocity, angleToNormal, zone.GetBaseArmorMm(), ricTh, shell);   // velocity = 튕겨 나간 뒤 방향
 
             return false;
         }
@@ -370,6 +383,7 @@ public class BallisticManager : MonoBehaviour
             float penLeft = penMm - effectiveMm;
             Debug.Log($"[PEN] zone={zone.zoneName}, original pen ={pen:0}, effective pen={penMm:0}, original armor ={baseArmorMm:0}, eff={effectiveMm:0} angleN={angleToNormal:0}");
             SpawnImpactDecal(hit, ImpactType.Penetration);
+            RockTarget(zone, segDir, 0.8f);            // 관통: 대부분 안에서 멈추며 전달
             if (isPlayerShell) OnEnemyPenetrated?.Invoke();
             XRayHitCam.NotifyArmorPenetration(id, isPlayerShell, zone, hit.point, segDir, angleToNormal, baseArmorMm, effectiveMm, penMm, shell);
             if (shell.canExplode)
@@ -380,7 +394,9 @@ public class BallisticManager : MonoBehaviour
 
         Debug.Log($"[NO PEN] zone={zone.zoneName}, original pen ={pen:0}, effective pen={penMm:0} eff={effectiveMm:0} angleN={angleToNormal:0}");
         SpawnImpactDecal(hit, ImpactType.NoPenetration);
+        RockTarget(zone, segDir, 1f);                  // 비관통: 장갑에서 멈추며 전부 전달
         if (isPlayerShell) OnEnemyNoPenetration?.Invoke();
+        XRayHitCam.NotifyArmorNoPenetration(id, isPlayerShell, zone, hit.point, segDir, hit.normal, angleToNormal, baseArmorMm, effectiveMm, penMm, shell);
         if (shell.type == AmmoType.HE) ExplodeNow();
         else PoolManager.Instance.Return(gameObject);
         return false;
@@ -424,7 +440,7 @@ public class BallisticManager : MonoBehaviour
         pos = hit.point + hit.normal * exit;
         transform.position = pos;
         ricochetChance++;
-        
+
     }
 
     private bool HandleArmorPenetration(RaycastHit hit, Vector3 segDir, float penBefore, float penLeft)

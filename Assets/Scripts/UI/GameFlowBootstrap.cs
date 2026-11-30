@@ -48,6 +48,16 @@ public static class GameFlowBootstrap
             Object.FindObjectOfType<FirstPersonCommanderBody>() == null)
             new GameObject("FirstPersonCommanderBody").AddComponent<FirstPersonCommanderBody>();
 
+        // 티거 포신의 격파 표시 링 (적 전차를 잡을 때마다 하나씩)
+        if (Object.FindObjectOfType<MissionManager>() != null)
+            BarrelKillRings.Attach(GameObject.FindWithTag("Player"));
+        // 포탑 전술 번호 "300" (505대대 3중대장 전차)
+        if (Object.FindObjectOfType<MissionManager>() != null)
+            TankNumberDecal.Attach(GameObject.FindWithTag("Player"));
+        // 왼쪽 아래 전차 방위 표시 (포탑이 차체 기준으로 얼마나 돌아가 있는지)
+        if (Object.FindObjectOfType<MissionManager>() != null)
+            TankOrientationHUD.Attach(GameObject.FindWithTag("Player"));
+
         // 우리 부품이 적 포탄에 손상되면 전차장 피격 대사
         if (Object.FindObjectOfType<MissionManager>() != null &&
             Object.FindObjectOfType<HitDamageVoiceWatcher>() == null)

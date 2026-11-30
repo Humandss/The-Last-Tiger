@@ -749,7 +749,7 @@ public class MapSceneUI : MonoBehaviour
         {
             new Step { title = "최후의 방패", meta = "1944. 7. 12   ·   민스크 서쪽",
                 lat = 54.00f, lon = 26.60f, zoom = 1.9f, front = new Vector4(1f, 1f, 1f, 0f), frontDate = "7월 12일",
-                subs = new[] { "수고했다, 전차장! 귀관의 분전 덕분에 방어선은 끝까지 무너지지 않았다.",
+                subs = new[] { "수고했다, 티거 300! 귀관의 분전 덕분에 방어선은 끝까지 무너지지 않았다.",
                                "그 덕에 제5기갑사단 주력과 제4군 잔존 병력이 무사히 후퇴할 시간을 벌 수 있었다." } },
             new Step { title = "재정비", meta = "1944. 7. 12 밤   ·   후방 집결지",
                 lat = 54.15f, lon = 26.20f, zoom = 1.7f, front = new Vector4(1.10f, 1.08f, 1.04f, 0f), frontDate = "7월 12일",

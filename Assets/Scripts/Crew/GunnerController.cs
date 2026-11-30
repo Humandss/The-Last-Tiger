@@ -236,18 +236,19 @@ public class GunnerController : TankGunner, ITankGunner
             return true;
         }
 
-        float targetYaw = hull.eulerAngles.y;
-        Vector3 y = turretYaw.eulerAngles;
-        y.y = Mathf.MoveTowardsAngle(y.y, targetYaw, yawSpeedDeg * gunnerMul * Time.deltaTime);
-        turretYaw.eulerAngles = y;
+        // 차체 정면으로: 조준과 같은 관성(서서히 돌기 시작해 부드럽게 멈춤)으로, 부모 기준 좌우 회전만
+        float yawError = Mathf.DeltaAngle(turretYaw.eulerAngles.y, hull.eulerAngles.y);
+        float curYaw = turretYaw.localEulerAngles.y;
+        float nextYaw = StepAngleWithInertia(curYaw, curYaw + yawError, ref _yawVel, yawSpeedDeg * gunnerMul);
+        turretYaw.localRotation = Quaternion.Euler(0f, nextYaw, 0f);
 
         float curPitch = NormalizeAngle(gunPitch.localEulerAngles.x);
-        float nextPitch = Mathf.MoveTowardsAngle(curPitch, 0f, pitchSpeedDeg * gunnerMul * Time.deltaTime);
+        float nextPitch = StepAngleWithInertia(curPitch, 0f, ref _pitchVel, pitchSpeedDeg * gunnerMul);
         Vector3 p = gunPitch.localEulerAngles;
         p.x = nextPitch;
         gunPitch.localEulerAngles = p;
 
-        return Mathf.Abs(Mathf.DeltaAngle(y.y, targetYaw)) < 0.5f &&
+        return Mathf.Abs(Mathf.DeltaAngle(turretYaw.eulerAngles.y, hull.eulerAngles.y)) < 0.5f &&
                Mathf.Abs(Mathf.DeltaAngle(nextPitch, 0f)) < 0.5f;
     }
 

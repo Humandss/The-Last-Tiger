@@ -3,7 +3,8 @@ using UnityEngine;
 /// <summary>
 /// 포 발사 시 탱크 차체/포신 반동 효과.
 /// - 포신: 뒤로 밀렸다가 복귀 (mantlet recoil)
-/// - 차체: 발사 반대 방향으로 평행이동 + 살짝 위로 피치업 → 부드럽게 복귀
+/// - 차체: TankBodySway가 있으면 거기에 반동을 넘김 (궤도·바퀴는 그대로 두고 차체만 쏜 반대쪽으로 밀리며 출렁임).
+///         없을 때만 예전 방식(모형 전체를 뒤로 밀고 들어 올림 — 궤도까지 같이 움직여 어색함)
 ///
 /// </summary>
 public class TankRecoil : MonoBehaviour
@@ -67,6 +68,11 @@ public class TankRecoil : MonoBehaviour
     private Vector3 chassisPosKickInTarget;
     private Vector2 chassisAnglesKickInTarget;
 
+    private TankBodySway _sway;
+    private bool _swayChecked, _swayOwnsChassis;
+    [Tooltip("차체 반동 배율 (포가 클수록 크게). TankBodySway로 넘길 때 씀")]
+    [SerializeField] private float bodyKickStrength = 1f;
+
     private void Awake()
     {
         if (gunBarrel != null) gunBaseLocalPos = gunBarrel.localPosition;
@@ -84,6 +90,26 @@ public class TankRecoil : MonoBehaviour
     {
         // 1) 포신 — 로컬 -Z 방향으로 후퇴
         gunKickInTarget = -gunPushBack;
+
+        // 차체는 쏠림(TankBodySway)이 맡음: 궤도는 땅에 둔 채 차체만 반동
+        if (!_swayChecked || _sway == null)
+        {
+            _swayChecked = true;
+            _sway = GetComponentInParent<TankBodySway>();
+            if (_sway == null) _sway = GetComponentInChildren<TankBodySway>();
+        }
+        if (_sway != null && _sway.Ready)
+        {
+            _sway.Kick(shotDir, bodyKickStrength);
+            _swayOwnsChassis = true;
+            chassisPosKickInTarget = Vector3.zero;
+            chassisAnglesKickInTarget = Vector2.zero;
+            chassisPosOffset = Vector3.zero; chassisAngles = Vector2.zero;
+            if (kickInTime <= 0f) { gunZOffset = gunKickInTarget; kickingIn = false; gunZTarget = 0f; }
+            else { kickingIn = true; kickInTimer = 0f; }
+            return;
+        }
+        _swayOwnsChassis = false;
 
         // 2) 차체 위치 — 발사 반대 방향으로 평행이동
         if (chassisVisual != null && shotDir.sqrMagnitude > 1e-6f)
@@ -175,7 +201,7 @@ public class TankRecoil : MonoBehaviour
             gunBarrel.localPosition = p;
         }
 
-        if (chassisVisual != null)
+        if (chassisVisual != null && !_swayOwnsChassis)
         {
             chassisVisual.localPosition = chassisBaseLocalPos + chassisPosOffset;
 

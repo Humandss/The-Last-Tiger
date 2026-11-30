@@ -20,6 +20,12 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
     [SerializeField] private Vector2 crewPopupPivot   = new Vector2(1f, 1f);
     [SerializeField] private Vector2 modulePopupPivot = new Vector2(1f, 1f);
 
+    [Header("Slow Motion (GTA 무기 선택창처럼)")]
+    [Tooltip("창이 열려 있는 동안 게임 속도 (0.1 = 10배 느리게). 1이면 끔")]
+    [SerializeField, Range(0.02f, 1f)] private float slowMoScale = 0.1f;
+    [Tooltip("느려지거나 원래대로 돌아오는 데 걸리는 시간(실제 초)")]
+    [SerializeField] private float slowMoRamp = 0.25f;
+
     [Header("Layout")]
     [SerializeField] private Vector2 panelSize = new Vector2(920f, 520f);
     [SerializeField, Range(0.35f, 1.00f)] private float panelWidthRatio = 0.96f;
@@ -48,6 +54,10 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
     private ModuleDamageController[] cachedModules;
     private int lastScreenWidth;
     private int lastScreenHeight;
+
+    private TankXRayViewer xrayViewer;
+    private bool slowMoOwned;            // 이 창이 timeScale을 바꾸고 있는 중인지
+    private float baseFixedDelta = -1f;  // 원래 물리 간격 (느려질 때 같이 줄여 움직임이 끊기지 않게)   // 가운데 3D 엑스레이 (회전·확대, 부품 실시간 상태)
 
     private readonly List<CrewRow> crewRows = new List<CrewRow>();
     private readonly List<ModuleRowUI> damagedRows = new List<ModuleRowUI>();
@@ -107,12 +117,15 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
     {
         IsInputCaptured = false;
         DestroyOverlayRoot();
+        if (slowMoOwned) { Time.timeScale = 1f; if (baseFixedDelta > 0f) Time.fixedDeltaTime = baseFixedDelta; slowMoOwned = false; }
     }
 
     private void Update()
     {
-        if (Input.GetKeyDown(toggleKey) && !PauseMenuUI.IsOpen && Time.timeScale > 0f)
+        if (Input.GetKeyDown(toggleKey) && !PauseMenuUI.IsOpen && Time.timeScale > 0f && !BossCutscene.Active && !IntroCutscene.Active)
             Toggle();
+
+        UpdateSlowMo();
 
         if (overlayRoot != null && (Screen.width != lastScreenWidth || Screen.height != lastScreenHeight))
         {
@@ -121,6 +134,7 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
             if (overlayRoot != null)
                 overlayRoot.SetActive(wasVisible);
             IsInputCaptured = wasVisible;
+            if (wasVisible && xrayViewer != null) xrayViewer.Open();
         }
 
         if (overlayRoot != null && overlayRoot.activeSelf)
@@ -186,8 +200,8 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
         mainPanelRect = panel;
         AddOutline(panel.gameObject, borderColor, 1f);
 
+        BuildBody(panel);      // 3D 뷰어가 맨 아래(창 전체), 그 위에 목록·지시 칸
         BuildHeader(panel);
-        BuildBody(panel);
         BuildCrewPopup(panel);
         BuildModulePopup(panel);
 
@@ -221,72 +235,59 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
 
     private void BuildBody(RectTransform panel)
     {
-        GameObject body = new GameObject("Body", typeof(RectTransform), typeof(HorizontalLayoutGroup));
-        body.transform.SetParent(panel, false);
+        // 3D 엑스레이 뷰어가 창 전체를 채움. 승무원·부품 목록과 지시 칸은 그 위에 얹은 반투명 칸.
+        // 3D 안의 승무원·부품을 직접 클릭해도 자리 교대·화재 진압·수리를 지시할 수 있음
+        GameObject viewerBox = new GameObject("XRayViewerBox", typeof(RectTransform));
+        viewerBox.transform.SetParent(panel, false);
+        RectTransform vb = viewerBox.GetComponent<RectTransform>();
+        vb.anchorMin = Vector2.zero; vb.anchorMax = Vector2.one;
+        vb.offsetMin = new Vector2(2f, 2f); vb.offsetMax = new Vector2(-2f, -2f);
+        xrayViewer = TankXRayViewer.Create(vb, moduleManager, PartKo, builtinFont);
+        xrayViewer.Clicked += OnViewerClicked;
+        xrayViewer.LabelOf = ViewerLabel;
+        xrayViewer.PulseOf = ViewerPulse;
+        xrayViewer.HintOf  = ViewerHint;
+        xrayViewer.SeatOf  = ViewerSeat;
 
-        RectTransform bodyRect = body.GetComponent<RectTransform>();
-        bodyRect.anchorMin = new Vector2(0f, 0f);
-        bodyRect.anchorMax = new Vector2(1f, 1f);
-        bodyRect.offsetMin = new Vector2(36f, actionPanelHeight + 32f);
-        bodyRect.offsetMax = new Vector2(-36f, -108f);
-
-        HorizontalLayoutGroup hlg = body.GetComponent<HorizontalLayoutGroup>();
-        hlg.spacing = 24f;
-        hlg.childAlignment = TextAnchor.UpperLeft;
-        hlg.childForceExpandWidth  = true;
-        hlg.childForceExpandHeight = true;
-        hlg.childControlWidth  = true;
-        hlg.childControlHeight = true;
-
-        ContentSizeFitter bodyFitter = body.AddComponent<ContentSizeFitter>();
-        bodyFitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
-        bodyFitter.verticalFit   = ContentSizeFitter.FitMode.Unconstrained;
-
-        RectTransform crewColumn = CreateColumn(body.transform, "승무원");
-
-        GameObject dividerGo = new GameObject("Divider", typeof(RectTransform), typeof(Image));
-        dividerGo.transform.SetParent(body.transform, false);
-        Image dividerImage = dividerGo.GetComponent<Image>();
-        dividerImage.color = dividerColor;
-        dividerImage.raycastTarget = false;
-        LayoutElement dividerLayout = dividerGo.AddComponent<LayoutElement>();
-        dividerLayout.minWidth      = 1f;
-        dividerLayout.preferredWidth = 1f;
-        dividerLayout.flexibleWidth  = 0f;
-        dividerLayout.flexibleHeight = 1f;
-
-        RectTransform moduleColumn = CreateColumn(body.transform, "부품");
+        RectTransform crewColumn   = CreateOverlayColumn(panel, "승무원", new Vector2(0f, 1f), new Vector2(26f, -98f), 440f);
+        RectTransform moduleColumn = CreateOverlayColumn(panel, "부품",   new Vector2(1f, 1f), new Vector2(-26f, -98f), 350f);
 
         BuildCrewColumn(crewColumn);
         BuildModuleColumn(moduleColumn);
         BuildActionPanel(panel);
     }
 
-    private RectTransform CreateColumn(Transform parent, string header)
+    /// <summary>3D 뷰 위에 얹는 반투명 목록 칸 (구석에 붙고, 내용 높이만큼만 차지)</summary>
+    private RectTransform CreateOverlayColumn(Transform parent, string header, Vector2 corner, Vector2 offset, float width)
     {
-        GameObject column = new GameObject(header + "Column", typeof(RectTransform), typeof(VerticalLayoutGroup));
+        GameObject column = new GameObject(header + "Column", typeof(RectTransform), typeof(Image), typeof(VerticalLayoutGroup));
         column.transform.SetParent(parent, false);
 
-        LayoutElement layout = column.AddComponent<LayoutElement>();
-        layout.flexibleWidth  = 1f;
-        layout.flexibleHeight = 1f;
-        layout.minWidth       = 0f;
-        layout.preferredWidth = panelSize.x * 0.46f;
+        Image bg = column.GetComponent<Image>();
+        bg.color = new Color(0.03f, 0.05f, 0.08f, 0.62f);
+        bg.raycastTarget = false;          // 빈 곳은 뒤의 3D 뷰가 클릭·드래그를 받음
+
+        RectTransform rect = column.GetComponent<RectTransform>();
+        rect.anchorMin = rect.anchorMax = rect.pivot = corner;
+        rect.anchoredPosition = offset;
+        rect.sizeDelta = new Vector2(width, 0f);
 
         VerticalLayoutGroup vlg = column.GetComponent<VerticalLayoutGroup>();
-        vlg.spacing = 12f;
+        vlg.spacing = 8f;
         vlg.childAlignment = TextAnchor.UpperLeft;
         vlg.childForceExpandWidth  = true;
         vlg.childForceExpandHeight = false;
         vlg.childControlWidth  = true;
         vlg.childControlHeight = true;
-        vlg.padding = new RectOffset(0, 0, 8, 0);
+        vlg.padding = new RectOffset(14, 14, 10, 12);
 
-        Text headerText = CreateText(header + "Header", column.GetComponent<RectTransform>(), header, 24, TextAnchor.MiddleLeft, titleColor);
-        LayoutElement headerLayout = headerText.gameObject.AddComponent<LayoutElement>();
-        headerLayout.preferredHeight = 30f;
+        ContentSizeFitter fitter = column.AddComponent<ContentSizeFitter>();
+        fitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+        fitter.verticalFit   = ContentSizeFitter.FitMode.PreferredSize;
 
-        return column.GetComponent<RectTransform>();
+        Text headerText = CreateText(header + "Header", rect, header, 22, TextAnchor.MiddleLeft, titleColor);
+        headerText.gameObject.AddComponent<LayoutElement>().preferredHeight = 28f;
+        return rect;
     }
 
     private void BuildCrewColumn(RectTransform column)
@@ -295,7 +296,6 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
         AddCrewRow(column, "포수",           ModuleType.Gunner,    0);
         AddCrewRow(column, "장전수",         ModuleType.Loader,    0);
         AddCrewRow(column, "조종수",         ModuleType.Driver,    0);
-        AddDividerLine(column, "DriverToMGLine");
         AddCrewRow(column, "무전수",         ModuleType.MachineGunner, 0);
     }
 
@@ -337,7 +337,7 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
         Text nameText = CreateText(label + "Name", row.transform, label, 21, TextAnchor.MiddleLeft, titleColor);
         LayoutElement nameLayout = nameText.gameObject.AddComponent<LayoutElement>();
         nameLayout.flexibleWidth = 1f;
-        nameLayout.minWidth      = 180f;
+        nameLayout.minWidth      = 120f;
 
         Text valueText = CreateText(label + "Value", row.transform, "정상", 19, TextAnchor.MiddleRight, normalColor);
         valueText.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -429,9 +429,10 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
         footerRect.anchorMax         = new Vector2(0.5f, 0f);
         footerRect.pivot             = new Vector2(0.5f, 0f);
         footerRect.anchoredPosition  = new Vector2(0f, 18f);
-        footerRect.sizeDelta         = new Vector2(panelSize.x - 72f, actionPanelHeight);
+        footerRect.sizeDelta         = new Vector2(Mathf.Min(980f, panelSize.x - 72f), actionPanelHeight);   // 양옆은 3D 뷰의 범례·버튼 자리
 
-        footer.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.03f);
+        footer.GetComponent<Image>().color = new Color(0.03f, 0.05f, 0.08f, 0.62f);
+        footer.GetComponent<Image>().raycastTarget = false;
 
         VerticalLayoutGroup footerLayout = footer.GetComponent<VerticalLayoutGroup>();
         footerLayout.padding              = new RectOffset(18, 18, 12, 12);
@@ -531,24 +532,11 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
             return;
         }
 
-        if (crewManager == null) return;
-
-        ModuleType[] targets = crewManager.GetAvailablePlayerSwapTargets(crewType);
-        if (targets == null || targets.Length == 0) { HideCrewPopup(); return; }
-
-        var options = new List<(string, UnityEngine.Events.UnityAction)>();
-        foreach (ModuleType seat in targets)
-        {
-            ModuleType capturedSeat = seat;
-            options.Add(($"→ {GetSeatDisplayName(seat)}", () =>
-            {
-                crewManager.StartPlayerCrewMove(crewType, capturedSeat);
-                HideCrewPopup();
-            }));
-        }
+        var options = BuildCrewOptions(crewType);
+        if (options.Count == 0) { HideCrewPopup(); return; }
 
         popupCrewType = crewType;
-        ShowPopupAt(crewPopupPanel, crewPopupRect, anchor, options);
+        ShowPopupAt(crewPopupPanel, crewPopupRect, anchor, options, openRight: true);    // 왼쪽 목록 → 줄 오른쪽에
     }
 
     private void OnModuleRowClicked(ModuleRowUI row, PointerEventData.InputButton button)
@@ -564,10 +552,43 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
             return;
         }
 
-        if (crewManager == null) return;
+        var options = BuildRepairOptions(module);
+        if (options.Count == 0) { HideModulePopup(); return; }
+
+        popupModule = module;
+        ShowPopupAt(modulePopupPanel, modulePopupRect, row.root.GetComponent<RectTransform>(), options, openRight: false);   // 오른쪽 목록 → 줄 왼쪽에
+    }
+
+    /// <summary>승무원에게 내릴 수 있는 지시: (불이 났으면) 화재 진압, 갈 수 있는 자리로 교대</summary>
+    private List<(string, UnityEngine.Events.UnityAction)> BuildCrewOptions(ModuleType crewType)
+    {
+        var options = new List<(string, UnityEngine.Events.UnityAction)>();
+        if (crewManager == null || crewType == ModuleType.Commander) return options;
+
+        if (moduleManager != null && moduleManager.IsOnFire && crewManager.CanAssignFireSuppression(crewType))
+            options.Add(("화재 진압", () => { crewManager.StartFireSuppression(crewType); HideAllPopups(); }));
+
+        ModuleType[] targets = crewManager.GetAvailablePlayerSwapTargets(crewType);
+        if (targets != null)
+            foreach (ModuleType seat in targets)
+            {
+                ModuleType capturedSeat = seat;
+                options.Add(($"→ {GetSeatDisplayName(seat)} 자리로", () =>
+                {
+                    crewManager.StartPlayerCrewMove(crewType, capturedSeat);
+                    HideAllPopups();
+                }));
+            }
+        return options;
+    }
+
+    /// <summary>부품을 수리하러 보낼 수 있는 승무원 목록</summary>
+    private List<(string, UnityEngine.Events.UnityAction)> BuildRepairOptions(ModuleDamageController module)
+    {
+        var options = new List<(string, UnityEngine.Events.UnityAction)>();
+        if (crewManager == null || module == null) return options;
 
         ModuleType[] crewTypes = { ModuleType.Driver, ModuleType.Gunner, ModuleType.Loader, ModuleType.MachineGunner };
-        var options = new List<(string, UnityEngine.Events.UnityAction)>();
         foreach (ModuleType crew in crewTypes)
         {
             if (!crewManager.CanAssignRepairCrew(crew, module)) continue;
@@ -577,20 +598,144 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
             string roleLabel = (assignedSeat != ModuleType.Commander)
                 ? GetSeatDisplayName(assignedSeat)
                 : GetSeatDisplayName(crew);
-            options.Add(($"{roleLabel} 배치 ({dur:0.0}초)", () =>
+            options.Add(($"{roleLabel} 수리 배치 ({dur:0.0}초)", () =>
             {
                 crewManager.StartPlayerRepair(capturedCrew, module);
-                HideModulePopup();
+                HideAllPopups();
             }));
         }
-
-        if (options.Count == 0) { HideModulePopup(); return; }
-
-        popupModule = module;
-        ShowPopupAt(modulePopupPanel, modulePopupRect, row.root.GetComponent<RectTransform>(), options);
+        return options;
     }
 
-    private void ShowPopupAt(GameObject panel, RectTransform rect, RectTransform anchor, List<(string label, UnityEngine.Events.UnityAction action)> options)
+    // ── 3D 뷰에서 직접 지시 ─────────────────────────────────────
+
+    /// <summary>3D 뷰에서 승무원·부품을 클릭: 그 자리(커서 옆)에 지시 메뉴를 띄움. 빈 곳을 클릭하면 메뉴만 닫음</summary>
+    private void OnViewerClicked(ModuleDamageController module, bool crew, Vector2 screenPos)
+    {
+        HideAllPopups();
+        if (module == null || crewManager == null) return;
+
+        if (crew)
+        {
+            if (module.State == ModuleState.Destroyed) return;
+            var options = BuildCrewOptions(module.Type);
+            if (options.Count == 0) return;
+            popupCrewType = module.Type;
+            ShowPopupAtScreen(crewPopupPanel, crewPopupRect, screenPos, options);
+        }
+        else
+        {
+            var options = BuildRepairOptions(module);
+            if (options.Count == 0) return;
+            popupModule = module;
+            ShowPopupAtScreen(modulePopupPanel, modulePopupRect, screenPos, options);
+        }
+    }
+
+    private void ShowPopupAtScreen(GameObject panel, RectTransform rect, Vector2 screenPos, List<(string label, UnityEngine.Events.UnityAction action)> options)
+    {
+        if (panel == null || mainPanelRect == null) return;
+        for (int i = panel.transform.childCount - 1; i >= 0; i--)
+            DestroyImmediate(panel.transform.GetChild(i).gameObject);
+        foreach (var (label, action) in options)
+            AddPopupButton(panel, label, action);
+
+        RectTransformUtility.ScreenPointToLocalPointInRectangle(mainPanelRect, screenPos, null, out Vector2 lp);
+        rect.pivot = new Vector2(0f, 1f);                       // 커서 오른쪽 아래로 펼침
+        Vector2 pos = lp + panelSize * 0.5f + new Vector2(16f, -8f);
+        pos.x = Mathf.Min(pos.x, panelSize.x - rect.sizeDelta.x - 10f);
+        pos.y = Mathf.Max(pos.y, 40f + options.Count * 34f);
+        rect.anchoredPosition = pos;
+        panel.SetActive(true);
+        Canvas.ForceUpdateCanvases();
+        LayoutRebuilder.ForceRebuildLayoutImmediate(rect);
+    }
+
+    /// <summary>3D 위 이름표: 승무원은 늘, 부품은 손상·파괴됐을 때만</summary>
+    private string ViewerLabel(ModuleDamageController m, bool crew)
+    {
+        if (m == null) return null;
+        if (crew)
+        {
+            string name = GetSeatDisplayName(m.Type);
+            if (m.Type == ModuleType.Commander) return name;
+            if (m.State == ModuleState.Destroyed) return $"<color=#9a9a9a>{name} 사망</color>";
+            if (crewManager != null)
+            {
+                if (crewManager.IsPlayerRepairInProgress && crewManager.RepairingCrewType == m.Type)
+                    return $"<color=#ffc94a>{name} · 수리 중 {crewManager.PlayerRepairSecondsRemaining:0.0}초</color>";
+                if (crewManager.IsPlayerSuppressionInProgress && crewManager.SuppressingCrewType == m.Type)
+                    return $"<color=#ff6a3a>{name} · 소화 중 {crewManager.PlayerSuppressionSecondsRemaining:0.0}초</color>";
+                if (crewManager.IsPlayerSwapInProgress && crewManager.MovingCrewType == m.Type)
+                    return $"<color=#ffc94a>{name} · 이동 중</color>";
+            }
+            // 다른 자리를 맡고 있으면 그 임무를 함께 표시
+            ModuleType duty = crewManager != null ? crewManager.GetAssignedSeatForCrew(m.Type) : ModuleType.Commander;
+            if (duty != ModuleType.Commander && duty != m.Type) name = $"{name} → {GetSeatDisplayName(duty)} 임무";
+            return m.State == ModuleState.Damaged ? $"<color=#ffc94a>{name} 부상</color>" : name;
+        }
+        if (m.State == ModuleState.Healthy) return null;
+        string part = PartKo(m);
+        if (crewManager != null && crewManager.IsPlayerRepairInProgress && crewManager.RepairingModule == m)
+            return $"<color=#8fe0c8>{part} · 수리 중 {crewManager.PlayerRepairSecondsRemaining:0.0}초</color>";
+        return m.State == ModuleState.Destroyed
+            ? $"<color=#ff7a6a>{part} 파괴</color>"
+            : $"<color=#ffc94a>{part} {Mathf.RoundToInt(m.Hp01 * 100f)}%</color>";
+    }
+
+    private static readonly ModuleType[] SwapCrew = { ModuleType.Driver, ModuleType.Gunner, ModuleType.Loader, ModuleType.MachineGunner };
+
+    /// <summary>
+    /// 3D에서 이 승무원을 어느 자리에 그릴지 (그 자리 주인의 부품). 자리를 바꾸면 두 사람이 서로 자리를 맞바꾼 모습이 됨:
+    ///  - 옮겨 가는 사람 → 맡은(또는 가고 있는) 자리로
+    ///  - 그 자리의 원래 주인(쓰러진 승무원) → 옮겨 간 사람의 원래 자리로
+    /// </summary>
+    private ModuleDamageController ViewerSeat(ModuleDamageController m)
+    {
+        if (m == null || crewManager == null || !IsCrewType(m.Type) || m.Type == ModuleType.Commander) return null;
+        if (crewManager.IsPlayerSwapInProgress && crewManager.MovingCrewType == m.Type)
+            return FindModule(crewManager.MovingTargetSeat, 0);
+        ModuleType seat = crewManager.GetAssignedSeatForCrew(m.Type);
+        if (seat != ModuleType.Commander && seat != m.Type) return FindModule(seat, 0);
+        foreach (ModuleType other in SwapCrew)
+        {
+            if (other == m.Type) continue;
+            bool coming = crewManager.IsPlayerSwapInProgress && crewManager.MovingCrewType == other && crewManager.MovingTargetSeat == m.Type;
+            if (coming || crewManager.GetAssignedSeatForCrew(other) == m.Type) return FindModule(other, 0);
+        }
+        return null;
+    }
+
+    /// <summary>작업 중인 승무원·수리 중인 부품은 깜빡여서 눈에 띄게</summary>
+    private Color? ViewerPulse(ModuleDamageController m)
+    {
+        if (m == null || crewManager == null) return null;
+        if (crewManager.IsPlayerRepairInProgress && (crewManager.RepairingModule == m || (IsCrewType(m.Type) && crewManager.RepairingCrewType == m.Type)))
+            return new Color(0.45f, 1f, 0.82f, 0.8f);
+        if (IsCrewType(m.Type) && crewManager.IsPlayerSuppressionInProgress && crewManager.SuppressingCrewType == m.Type)
+            return new Color(1f, 0.45f, 0.2f, 0.85f);
+        if (IsCrewType(m.Type) && crewManager.IsPlayerSwapInProgress && crewManager.MovingCrewType == m.Type)
+            return new Color(1f, 0.85f, 0.35f, 0.8f);
+        return null;
+    }
+
+    private string ViewerHint(ModuleDamageController m, bool crew)
+    {
+        if (m == null || crewManager == null) return null;
+        if (crew)
+        {
+            if (m.Type == ModuleType.Commander || m.State == ModuleState.Destroyed) return null;
+            bool fire = moduleManager != null && moduleManager.IsOnFire && crewManager.CanAssignFireSuppression(m.Type);
+            return fire ? "클릭: 화재 진압 · 자리 교대" : "클릭: 자리 교대";
+        }
+        return m.State != ModuleState.Healthy ? "클릭: 수리할 승무원 지정" : null;
+    }
+
+    /// <summary>
+    /// 목록의 줄 옆에 지시 메뉴를 띄움. openRight = 줄의 오른쪽에 펼침(왼쪽 목록용), 아니면 줄의 왼쪽에(오른쪽 목록용).
+    /// (씬에 저장된 팝업 기준점 값은 예전 세 칸 배치용이라 쓰지 않음 — 그 값 때문에 메뉴가 화면 밖으로 나갔음)
+    /// </summary>
+    private void ShowPopupAt(GameObject panel, RectTransform rect, RectTransform anchor, List<(string label, UnityEngine.Events.UnityAction action)> options, bool openRight)
     {
         if (panel == null) return;
 
@@ -602,12 +747,18 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
         foreach (var (label, action) in options)
             AddPopupButton(panel, label, action);
 
-        // 앵커 기준 위치 계산 (오른쪽 상단 모서리)
+        // 줄의 위쪽 모서리 기준: [1] = 왼쪽 위, [2] = 오른쪽 위
         Vector3[] corners = new Vector3[4];
-        anchor.GetWorldCorners(corners); // [2] = top-right
+        anchor.GetWorldCorners(corners);
+        Vector2 corner = mainPanelRect.InverseTransformPoint(openRight ? corners[2] : corners[1]);
 
-        Vector2 localPos = mainPanelRect.InverseTransformPoint(corners[2]);
-        rect.anchoredPosition = localPos + new Vector2(panelSize.x * 0.5f - 4f, panelSize.y * 0.5f);
+        rect.pivot = openRight ? new Vector2(0f, 1f) : new Vector2(1f, 1f);
+        Vector2 pos = corner + panelSize * 0.5f + new Vector2(openRight ? 8f : -8f, 0f);
+        // 창 밖으로 나가지 않게
+        float w = rect.sizeDelta.x, h = 12f + options.Count * 34f;
+        pos.x = openRight ? Mathf.Min(pos.x, panelSize.x - w - 8f) : Mathf.Max(pos.x, w + 8f);
+        pos.y = Mathf.Clamp(pos.y, h + 8f, panelSize.y - 8f);
+        rect.anchoredPosition = pos;
         panel.SetActive(true);
         Canvas.ForceUpdateCanvases();
         LayoutRebuilder.ForceRebuildLayoutImmediate(rect);
@@ -785,6 +936,7 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
                 row.background.color = (popupModule == module)
                     ? new Color(1f, 1f, 1f, 0.10f)
                     : new Color(1f, 1f, 1f, 0.015f);
+                if (!row.root.activeSelf) row.root.SetActive(true);
             }
             else if (i == 0 && values.Count == 0)
             {
@@ -792,12 +944,14 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
                 row.text.text     = emptyText;
                 row.text.color    = emptyColor;
                 row.background.color = new Color(1f, 1f, 1f, 0.015f);
+                if (!row.root.activeSelf) row.root.SetActive(true);
             }
             else
             {
                 row.module        = null;
                 row.text.text     = string.Empty;
                 row.background.color = new Color(1f, 1f, 1f, 0.015f);
+                if (row.root.activeSelf) row.root.SetActive(false);   // 빈 줄은 숨김
             }
         }
     }
@@ -821,7 +975,7 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
             if (crewManager != null && crewManager.IsPlayerSuppressionInProgress)
                 selectionText.text = $"{GetSeatDisplayName(crewManager.SuppressingCrewType)} 소화 중… ({crewManager.PlayerSuppressionSecondsRemaining:0.0}초)  [남은 소화기 {remaining}/{crewManager.MaxSuppression}]";
             else
-                selectionText.text = $"불을 끌 승무원을 지정하세요.  [남은 소화기 {remaining}/{(crewManager != null ? crewManager.MaxSuppression : 3)}]";
+                selectionText.text = $"불을 끌 승무원을 지정하세요 (아래 버튼 또는 3D 화면의 승무원 클릭).  [남은 소화기 {remaining}/{(crewManager != null ? crewManager.MaxSuppression : 3)}]";
 
             suppressionButtonsRow?.SetActive(true);
             SetButtonState(suppressDriverButton, crewManager != null && crewManager.CanAssignFireSuppression(ModuleType.Driver));
@@ -838,7 +992,7 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
 
         int suppressLeft = crewManager != null ? crewManager.MaxSuppression - crewManager.SuppressionCount : 3;
         int maxSuppress  = crewManager != null ? crewManager.MaxSuppression : 3;
-        selectionText.text = $"승무원을 클릭하면 자리 교대, 부품을 클릭하면 수리합니다.  [소화기 {suppressLeft}/{maxSuppress}]";
+        selectionText.text = $"3D 화면이나 목록에서 승무원을 클릭하면 자리 교대, 손상된 부품을 클릭하면 수리합니다.  [소화기 {suppressLeft}/{maxSuppress}]";
     }
 
     // ── Actions ──────────────────────────────────────────────────
@@ -931,9 +1085,10 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
     private void CacheModules()
     {
         if (moduleManager == null) moduleManager = GetComponent<ModuleManager>();
+        // 켜진 부품만 (전차 안에 꺼진 옛 "Interior" 사본이 있어 포함하면 승무원 상태를 사본에서 읽게 됨)
         cachedModules = moduleManager != null
-            ? moduleManager.GetComponentsInChildren<ModuleDamageController>(true)
-            : GetComponentsInChildren<ModuleDamageController>(true);
+            ? moduleManager.GetComponentsInChildren<ModuleDamageController>(false)
+            : GetComponentsInChildren<ModuleDamageController>(false);
     }
 
     private static bool IsCrewType(ModuleType type)
@@ -987,6 +1142,32 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
         return n;
     }
 
+    /// <summary>
+    /// 창이 열려 있으면 게임을 아주 느리게, 닫으면 원래 속도로 부드럽게 (실제 시간 기준).
+    /// 일시정지 메뉴(timeScale 0)나 컷씬이 시간을 쥐고 있을 때는 건드리지 않음.
+    /// </summary>
+    private void UpdateSlowMo()
+    {
+        // 컷씬이 시작되면 창을 닫고 시간 조절을 컷씬에 넘김
+        if (BossCutscene.Active || IntroCutscene.Active)
+        {
+            if (overlayRoot != null && overlayRoot.activeSelf) Toggle();
+            if (slowMoOwned) { if (baseFixedDelta > 0f) Time.fixedDeltaTime = baseFixedDelta; slowMoOwned = false; }
+            return;
+        }
+        if (PauseMenuUI.IsOpen || Time.timeScale <= 0f) return;
+        bool open = overlayRoot != null && overlayRoot.activeSelf;
+        if (!open && !slowMoOwned) return;
+
+        if (baseFixedDelta < 0f) baseFixedDelta = Time.fixedDeltaTime;
+        float target = open ? slowMoScale : 1f;
+        float step = (1f - slowMoScale) * Time.unscaledDeltaTime / Mathf.Max(0.01f, slowMoRamp);
+        Time.timeScale = Mathf.MoveTowards(Time.timeScale, target, step);
+        Time.fixedDeltaTime = baseFixedDelta * Time.timeScale;
+        slowMoOwned = open || Time.timeScale < 0.999f;
+        if (!slowMoOwned) { Time.timeScale = 1f; Time.fixedDeltaTime = baseFixedDelta; }
+    }
+
     private void Toggle()
     {
         if (overlayRoot == null)
@@ -996,9 +1177,10 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
         overlayRoot.SetActive(next);
         IsInputCaptured = next;
 
-        if (!next) HideAllPopups();
+        if (!next) { HideAllPopups(); if (xrayViewer != null) xrayViewer.Close(); }
         else
         {
+            if (xrayViewer != null) xrayViewer.Open();
             RefreshUI();
             if (crewManager != null) crewManager.FlushCrewReports();   // 차내를 점검할 때 "포수 사망!" 등 보고
         }
@@ -1055,21 +1237,20 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
     }
 
     /// <summary>
-    /// 화면(캔버스 단위) 안에 들어가는 가장 큰 16:9 창.
+    /// 화면(캔버스 단위)을 거의 다 채우는 창 크기.
     /// 캔버스가 1920x1080 기준으로 늘었다 줄었다 하므로 화면 픽셀이 아니라 캔버스 단위로 계산한다.
     /// </summary>
     private Vector2 GetResponsivePanelSize()
     {
-        const float Aspect = 16f / 9f;
         // CanvasScaler(ScaleWithScreenSize, 1920x1080, match 0.5)와 같은 배율
         float lw = Mathf.Log(Mathf.Max(1, Screen.width) / 1920f, 2f);
         float lh = Mathf.Log(Mathf.Max(1, Screen.height) / 1080f, 2f);
         float scale = Mathf.Pow(2f, Mathf.Lerp(lw, lh, 0.5f));
         float canvasW = Screen.width / scale, canvasH = Screen.height / scale;
 
-        float width = Mathf.Min(canvasW * panelWidthRatio, canvasH * panelHeightRatio * Aspect);
-        width = Mathf.Clamp(width, minPanelSize.x, Mathf.Min(maxPanelSize.x, maxPanelSize.y * Aspect));
-        return new Vector2(width, width / Aspect);
+        // 3D 뷰가 창 전체를 채우므로 창도 화면을 거의 다 씀 (가장자리로 느려진 게임 화면이 살짝 보임)
+        float w = Mathf.Max(minPanelSize.x, canvasW * 0.97f), h = Mathf.Max(minPanelSize.y, canvasH * 0.95f);
+        return new Vector2(Mathf.Min(w, canvasW), Mathf.Min(h, canvasH));
     }
 }
 

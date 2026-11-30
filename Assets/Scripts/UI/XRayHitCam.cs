@@ -7,11 +7,14 @@ using UnityEngine.UI;
 /// <summary>
 /// 워썬더식 "피격 분석" 엑스레이 창 (화면 왼쪽 위 — 예전 적 모듈 피해 로그 자리).
 ///
-/// 플레이어 포탄이 적 전차 장갑을 관통하면:
+/// 플레이어 포탄이 적 전차 장갑에 맞으면 (관통 / 비관통 / 도탄):
+/// 비관통·도탄은 포탄이 장갑에서 멈추거나 튕겨 나가는 모습과 장갑 수치만 짧게 보여주고, 결과는 밝은 판 위 검은 글씨.
+/// 관통이면:
 ///  1) 그 순간의 전차 모습·부품(모듈) 위치·상태를 복사해 두고 (스냅샷)
 ///  2) 약 1.2초 동안 포탄 내부 경로, 신관 폭발 파편, 부품 상태 변화, 격파 여부를 기록한 뒤
 ///  3) 멀리 떨어진 별도 무대에 반투명 전차 + 색깔 부품 상자를 세우고, 전용 카메라로 찍어 작은 창에 재생한다.
 ///
+/// 부품은 Tab 창과 같은 모델(Resources/XRay — 승무원·탄약 선반·엔진 등, TankXRayViewer.PlaceModel)로 보여줌.
 /// 기록 지점: BallisticManager(관통·탄 이동·신관 폭발), ShellExplosion(파편 레이), ModuleDamageController(상태 이벤트).
 /// 게임은 멈추지 않는다. 일시정지 메뉴가 열려 있으면 재생도 멈춘다.
 /// </summary>
@@ -45,11 +48,16 @@ public class XRayHitCam : MonoBehaviour
     // ════════════════════════════════════════════════════
     private class ModEvent { public int idx; public float t; public ModuleState from, to; }
     private struct Frag { public Vector3 a, b; public bool hit; }
-    private struct MeshSnap { public Mesh mesh; public Matrix4x4 m; public bool owned; }
+    private struct MeshSnap { public Mesh mesh; public Matrix4x4 m; public bool owned; public Material[] mats; }
     private struct ModShape { public PrimitiveType shape; public Matrix4x4 m; public bool valid; }
+
+    public enum Outcome { Penetration, NoPenetration, Ricochet }
 
     private class Record
     {
+        public Outcome outcome;
+        public Vector3 normalL, outDirL;
+        public float ricochetDeg;
         public int shellId;
         public ModuleManager mgr;
         public Transform tank;
@@ -63,9 +71,14 @@ public class XRayHitCam : MonoBehaviour
         public readonly List<ModuleState> initState = new List<ModuleState>();
         public readonly List<ModEvent> events = new List<ModEvent>();
         public bool destroyed;
+        public float caliber = 88f;
+        // 맞은 순간의 포 중심선 (전차 좌표). 겉모습 스냅샷과 같은 시점
+        public bool gunAxis; public Vector3 gunO, gunD; public float gunAt;
         public float t0;
         public readonly List<MeshSnap> meshes = new List<MeshSnap>();
         public readonly List<ModShape> shapes = new List<ModShape>();
+        public readonly List<string> models = new List<string>();     // 부품별 모델 이름 (없으면 null)
+        public readonly List<bool> crew = new List<bool>();
         public System.Action unsubscribe;
     }
 
@@ -85,7 +98,33 @@ public class XRayHitCam : MonoBehaviour
 
         if (_inst == null) _inst = new GameObject("XRayHitCam").AddComponent<XRayHitCam>();
         _inst.BeginRecord(shellId, mgr, zone.zoneName, point, dir, angleDeg, baseMm, effMm, penMm,
-                          shell != null ? shell.shellName : "");
+                          shell != null ? shell.shellName : "", Outcome.Penetration, Vector3.zero, 0f);
+    }
+
+    /// <summary>BallisticManager: 장갑에 맞았지만 뚫지 못함</summary>
+    public static void NotifyArmorNoPenetration(int shellId, bool isPlayerShell, ArmorManager zone, Vector3 point, Vector3 dir, Vector3 normal,
+        float angleDeg, float baseMm, float effMm, float penMm, ShellData shell)
+        => NotifyBlocked(Outcome.NoPenetration, shellId, isPlayerShell, zone, point, dir, normal, angleDeg, baseMm, effMm, penMm, 0f, shell);
+
+    /// <summary>BallisticManager: 입사각이 한계각보다 커서 튕겨 나감</summary>
+    public static void NotifyArmorRicochet(int shellId, bool isPlayerShell, ArmorManager zone, Vector3 point, Vector3 dir, Vector3 normal,
+        Vector3 outDir, float angleDeg, float baseMm, float ricochetDeg, ShellData shell)
+    {
+        NotifyBlocked(Outcome.Ricochet, shellId, isPlayerShell, zone, point, dir, normal, angleDeg, baseMm, 0f, 0f, ricochetDeg, shell);
+        if (_rec != null && _rec.shellId == shellId && _rec.tank != null && outDir.sqrMagnitude > 1e-6f)
+            _rec.outDirL = _rec.tank.InverseTransformDirection(outDir).normalized;
+    }
+
+    private static void NotifyBlocked(Outcome o, int shellId, bool isPlayerShell, ArmorManager zone, Vector3 point, Vector3 dir, Vector3 normal,
+        float angleDeg, float baseMm, float effMm, float penMm, float ricDeg, ShellData shell)
+    {
+        if (!Enabled || !isPlayerShell || zone == null || _rec != null) return;
+        var mgr = zone.GetComponentInParent<ModuleManager>();
+        if (mgr == null || mgr.GetComponentInChildren<TankAIController>() == null) return;   // 적 전차만
+        if (_inst == null) _inst = new GameObject("XRayHitCam").AddComponent<XRayHitCam>();
+        if (!_inst.CanShowBlocked()) return;   // 관통 분석이 아직 결과를 보여주기 전이면 끊지 않음
+        _inst.BeginRecord(shellId, mgr, zone.zoneName, point, dir, angleDeg, baseMm, effMm, penMm,
+                          shell != null ? shell.shellName : "", o, normal, ricDeg);
     }
 
     /// <summary>BallisticManager: 매 물리 스텝 탄 위치 (관통 후 내부 경로)</summary>
@@ -93,7 +132,8 @@ public class XRayHitCam : MonoBehaviour
     {
         if (_rec == null || _rec.shellId != shellId || _rec.tank == null || _rec.pathL.Count >= 48) return;
         Vector3 l = _rec.tank.InverseTransformPoint(pos);
-        if ((l - _rec.hitL).sqrMagnitude > 64f) return;     // 반대편으로 빠져나가 8m 넘게 멀어지면 그만
+        float maxSq = _rec.outcome == Outcome.Ricochet ? 225f : 64f;   // 관통: 반대편으로 8m / 도탄: 튕겨 나간 뒤 15m까지
+        if ((l - _rec.hitL).sqrMagnitude > maxSq) return;
         _rec.pathL.Add(l);
     }
 
@@ -115,10 +155,12 @@ public class XRayHitCam : MonoBehaviour
     }
 
     private void BeginRecord(int shellId, ModuleManager mgr, string zone, Vector3 point, Vector3 dir,
-                             float angle, float baseMm, float effMm, float penMm, string ammo)
+                             float angle, float baseMm, float effMm, float penMm, string ammo,
+                             Outcome outcome, Vector3 normal, float ricDeg)
     {
         var r = new Record
         {
+            outcome = outcome, ricochetDeg = ricDeg,
             shellId = shellId, mgr = mgr, tank = mgr.transform,
             tankName = mgr.name.Replace("(Clone)", "").Trim(), ammoName = ammo, zone = zone,
             angle = angle, baseMm = baseMm, effMm = effMm, penMm = penMm, t0 = Time.time,
@@ -127,6 +169,9 @@ public class XRayHitCam : MonoBehaviour
         Matrix4x4 w2l = tank.worldToLocalMatrix;
         r.hitL = tank.InverseTransformPoint(point);
         r.dirL = tank.InverseTransformDirection(dir).normalized;
+        r.normalL = normal.sqrMagnitude > 1e-6f ? tank.InverseTransformDirection(normal).normalized : -r.dirL;
+        r.caliber = TankXRayViewer.CaliberOf(tank);
+        r.gunAxis = TankXRayViewer.GunAxis(tank, w2l, out r.gunO, out r.gunD, out r.gunAt);
         r.pathL.Add(r.hitL);
 
         // 전차 겉모습 스냅샷 (부품 레이어·파티클·꺼진 렌더러 제외)
@@ -136,25 +181,39 @@ public class XRayHitCam : MonoBehaviour
             if (!mr.enabled || !mr.gameObject.activeInHierarchy || mr.gameObject.layer == moduleLayer) continue;
             var mf = mr.GetComponent<MeshFilter>();
             if (mf == null || mf.sharedMesh == null) continue;
-            r.meshes.Add(new MeshSnap { mesh = mf.sharedMesh, m = w2l * mr.transform.localToWorldMatrix });
+            r.meshes.Add(new MeshSnap { mesh = mf.sharedMesh, m = w2l * mr.transform.localToWorldMatrix, mats = mr.sharedMaterials });
         }
         foreach (var sr in tank.GetComponentsInChildren<SkinnedMeshRenderer>())
         {
             if (!sr.enabled || !sr.gameObject.activeInHierarchy || sr.gameObject.layer == moduleLayer || sr.sharedMesh == null) continue;
             var baked = new Mesh();
             sr.BakeMesh(baked, true);
-            r.meshes.Add(new MeshSnap { mesh = baked, owned = true,
+            r.meshes.Add(new MeshSnap { mesh = baked, owned = true, mats = sr.sharedMaterials,
                 m = w2l * Matrix4x4.TRS(sr.transform.position, sr.transform.rotation, Vector3.one) });
+        }
+
+        // 비관통·도탄: 부품 모양·상태만 찍고 재생 (피해 기록 없음). 도탄은 튕겨 나가는 실제 궤적을 잠깐 기록한 뒤
+        if (outcome != Outcome.Penetration)
+        {
+            foreach (var m in tank.GetComponentsInChildren<ModuleDamageController>(false))
+            {
+                r.mods.Add(m); r.initState.Add(m.State); r.shapes.Add(ShapeOf(m, w2l));
+                bool cw = TankXRayViewer.IsCrew(m); r.crew.Add(cw); r.models.Add(TankXRayViewer.ModelFor(m, cw));
+            }
+            if (outcome == Outcome.Ricochet) { _rec = r; StartCoroutine(FinishBlocked(r)); }
+            else Show(r);
+            return;
         }
 
         // 부품: 충돌체 모양 그대로 상자/캡슐로, 현재 상태 기록, 상태 변화 구독
         var subs = new List<System.Action>();
-        foreach (var m in tank.GetComponentsInChildren<ModuleDamageController>(true))
+        foreach (var m in tank.GetComponentsInChildren<ModuleDamageController>(false))
         {
             int idx = r.mods.Count;
             r.mods.Add(m);
             r.initState.Add(m.State);
             r.shapes.Add(ShapeOf(m, w2l));
+            bool isCrew = TankXRayViewer.IsCrew(m); r.crew.Add(isCrew); r.models.Add(TankXRayViewer.ModelFor(m, isCrew));
 
             System.Action<ModuleDamageController, ModuleState, ModuleState> h = (who, prev, next) =>
                 r.events.Add(new ModEvent { idx = idx, t = Time.time - r.t0, from = prev, to = next });
@@ -194,6 +253,13 @@ public class XRayHitCam : MonoBehaviour
         return new ModShape { valid = false };
     }
 
+    private IEnumerator FinishBlocked(Record r)
+    {
+        yield return new WaitForSeconds(0.25f);
+        if (_rec == r) _rec = null;
+        Show(r);
+    }
+
     private IEnumerator FinishRecord(Record r)
     {
         yield return new WaitForSeconds(RecordSeconds);
@@ -216,6 +282,11 @@ public class XRayHitCam : MonoBehaviour
     private Coroutine _play;
     private Record _shown;
     private Material _ghostMat, _lineMat;
+    private Image _resultPlate;
+    private bool _playingPen;
+    private float _penResultReal;   // 재생 중인 관통 분석이 결과를 보여주는 실제 시각
+
+    private bool CanShowBlocked() => !(_play != null && _playingPen && Time.unscaledTime < _penResultReal);
     private readonly List<Material> _tempMats = new List<Material>();
 
     private void Show(Record r)
@@ -233,6 +304,7 @@ public class XRayHitCam : MonoBehaviour
         var ui = Shader.Find("UI/Default");
         _ghostMat = new Material(ui) { color = GhostColor, renderQueue = 3000 };
         _lineMat  = new Material(ui) { color = Color.white, renderQueue = 3200 };
+        _lineMat.SetInt("unity_GUIZTestMode", (int)UnityEngine.Rendering.CompareFunction.Always);   // 외형이 불투명해져도 탄 궤적·파편이 보이게
 
         _rt = new RenderTexture(RtWidth, RtHeight, 16) { name = "XRayHitCamRT", antiAliasing = 4 };
         var camGo = new GameObject("XRayCamera");
@@ -289,6 +361,18 @@ public class XRayHitCam : MonoBehaviour
         _info1 = Txt(win, "", 16, RuntimeUIKit.Body, new Vector2(infoLeft + 290f, -hh + 8f + 42f), new Vector2(580f, 24f), TextAnchor.MiddleLeft);
         _info2 = Txt(win, "", 16, RuntimeUIKit.Body, new Vector2(infoLeft + 290f, -hh + 8f + 17f), new Vector2(580f, 24f), TextAnchor.MiddleLeft);
 
+        // 비관통·도탄 결과: 밝은 판 위 검은 글씨
+        var plate = new GameObject("ResultPlate", typeof(RectTransform), typeof(Image));
+        plate.transform.SetParent(win, false);
+        var pr = plate.GetComponent<RectTransform>();
+        pr.anchorMin = pr.anchorMax = pr.pivot = new Vector2(0.5f, 0.5f);
+        pr.sizeDelta = new Vector2(200f, 40f);
+        pr.anchoredPosition = new Vector2(0f, hh - 70f);
+        _resultPlate = plate.GetComponent<Image>();
+        _resultPlate.color = new Color(0.86f, 0.84f, 0.78f, 0.94f);
+        _resultPlate.raycastTarget = false;
+        _resultPlate.enabled = false;
+
         _result = Txt(win, "", 26, Color.white, new Vector2(0f, hh - 70f), new Vector2(WindowSize.x - 40f, 40f), TextAnchor.MiddleCenter, true);
 
         for (int i = 0; i < 7; i++)
@@ -323,8 +407,11 @@ public class XRayHitCam : MonoBehaviour
             Place(go.transform, ms.m);
             go.GetComponent<MeshFilter>().sharedMesh = ms.mesh;
             var mr = go.GetComponent<MeshRenderer>();
+            // 워썬더식: 외형은 원래 모습 그대로, 내부는 그 위에 겹쳐 그림
             var mats = new Material[Mathf.Max(1, ms.mesh.subMeshCount)];
-            for (int i = 0; i < mats.Length; i++) mats[i] = _ghostMat;
+            for (int i = 0; i < mats.Length; i++)
+                mats[i] = ms.mats != null && ms.mats.Length > 0 && ms.mats[Mathf.Min(i, ms.mats.Length - 1)] != null
+                        ? ms.mats[Mathf.Min(i, ms.mats.Length - 1)] : _ghostMat;
             mr.sharedMaterials = mats;
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             mr.receiveShadows = false;
@@ -332,6 +419,10 @@ public class XRayHitCam : MonoBehaviour
         }
 
         var ui = Shader.Find("UI/Default");
+        GameObject breechModel = null, barrelModel = null;
+        // 탭 화면과 같은 처리: 궤도 모형을 실제 궤도 폭에 맞추고, 동력 계통(구동축·가로축)을 이어 줌
+        var trackSpans = r.tank != null ? TankXRayViewer.TrackSpans(r.tank, r.tank.worldToLocalMatrix) : null;
+        Transform engineSlot = null, transSlot = null;
         for (int i = 0; i < r.mods.Count; i++)
         {
             var sh = r.shapes[i];
@@ -342,17 +433,53 @@ public class XRayHitCam : MonoBehaviour
             if (col != null) { col.enabled = false; Destroy(col); }
             go.transform.SetParent(_stage, false);
             Place(go.transform, sh.m);
-            var mat = new Material(ui) { renderQueue = 3100 };
-            _tempMats.Add(mat);
+            string modelName = i < r.models.Count ? r.models[i] : null;
+            if (modelName == "Track") TankXRayViewer.FitTrackSlot(go.transform, trackSpans);
+            if (modelName == "Engine") engineSlot = go.transform;
+            if (modelName == "Transmission") transSlot = go.transform;
             Color c = StateColor(r.initState[i]);
-            mat.color = c;
             var rend = go.GetComponent<Renderer>();
-            rend.sharedMaterial = mat;
             rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            Material mat;
+            var model = i >= r.models.Count ? null
+                      : r.models[i] == "AmmoRack" && sh.shape == PrimitiveType.Cube ? TankXRayViewer.BuildAmmo(_stage, go.transform, r.caliber)
+                      : TankXRayViewer.PlaceModel(_stage, r.models[i], go.transform, sh.shape, r.crew[i]);
+            if (i < r.models.Count && r.models[i] == "Breech") breechModel = model;
+            if (i < r.models.Count && r.models[i] == "Barrel") barrelModel = model;
+            if (model != null)
+            {
+                rend.enabled = false;   // 모델이 대신 보임
+                mat = TankXRayViewer.NewTintMaterial();
+                foreach (var mr2 in model.GetComponentsInChildren<Renderer>())
+                {
+                    var arr = new Material[Mathf.Max(1, mr2.sharedMaterials.Length)];
+                    for (int k = 0; k < arr.Length; k++) arr[k] = mat;
+                    mr2.sharedMaterials = arr;
+                    mr2.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                }
+            }
+            else
+            {
+                mat = TankXRayViewer.NewTintMaterial();
+                rend.sharedMaterial = mat;
+            }
+            _tempMats.Add(mat);
+            SetModColor(mat, c);
             modVis.Add(new ModVis { rend = rend, mat = mat, from = c, to = c });
+        }
+        TankXRayViewer.FitGun(r.gunAxis, r.gunO, r.gunD, r.gunAt, breechModel, barrelModel);   // 맞은 순간의 포 방향 (그 뒤에 격파돼 포신이 처져도 겉모습과 같은 모습)
+        TankXRayViewer.AddDriveLine(_stage, engineSlot, transSlot, trackSpans, _tempMats);
+        if (r.tank != null)
+        {
+            var ringMat = TankXRayViewer.NewTintMaterial();
+            _tempMats.Add(ringMat);
+            TankXRayViewer.AddTurretRing(_stage, r.tank, r.tank.worldToLocalMatrix, ringMat);
         }
         return bounds;
     }
+
+    /// <summary>부품 색 (모델 재질은 살짝 자체발광 → 어두운 창에서도 색이 삶)</summary>
+    private static void SetModColor(Material m, Color c) => TankXRayViewer.SetXRayColor(m, c);
 
     private static void Place(Transform t, Matrix4x4 m)
     {
@@ -422,7 +549,7 @@ public class XRayHitCam : MonoBehaviour
             }
         }
         var path = new List<Vector3>();
-        foreach (var p in r.pathL) path.Add(W(p));
+        if (r.outcome == Outcome.Penetration) foreach (var p in r.pathL) path.Add(W(p));
         if (r.hasBurst) path.Add(W(r.burstL));
 
         // 부품 상태 변화 → 표시 시각 (실제 순서 유지, 동시에 터진 건 조금씩 벌려서)
@@ -435,8 +562,39 @@ public class XRayHitCam : MonoBehaviour
             t = Mathf.Max(t, prev + 0.14f);
             showAt.Add(t); prev = t;
         }
-        float resultAt = Mathf.Max(3.2f, prev + 0.45f);
-        float end = resultAt + 2.2f;
+        bool pen = r.outcome == Outcome.Penetration;
+        float resultAt = pen ? Mathf.Max(3.2f, prev + 0.45f) : 1.6f;
+        float end = resultAt + (pen ? 2.2f : 1.8f);
+        _playingPen = pen;
+        _penResultReal = Time.unscaledTime + resultAt;
+
+        // 도탄: 튕겨 나가는 방향 / 비관통: 맞은 자리에 튀는 불꽃
+        Vector3 nrm = r.normalL.sqrMagnitude > 1e-6f ? r.normalL : -dir;
+        Vector3 bounceDir = r.outDirL.sqrMagnitude > 1e-6f ? r.outDirL : Vector3.Reflect(dir, nrm).normalized;
+        var bouncePath = new List<Vector3> { hitW };
+        if (r.outcome == Outcome.Ricochet)
+        {
+            for (int i = 1; i < r.pathL.Count; i++) bouncePath.Add(W(r.pathL[i]));
+            Vector3 last = bouncePath[bouncePath.Count - 1];
+            Vector3 lastDir = bouncePath.Count >= 2 ? (last - bouncePath[bouncePath.Count - 2]).normalized : bounceDir;
+            float len = 0f;
+            for (int i = 1; i < bouncePath.Count; i++) len += Vector3.Distance(bouncePath[i - 1], bouncePath[i]);
+            if (len < R * 1.6f) bouncePath.Add(last + lastDir * (R * 1.6f - len));
+        }
+        var bounce = r.outcome == Outcome.Ricochet ? NewLine("Bounce", new Color(1f, 0.75f, 0.35f, 0.9f), 0.04f) : null;
+        var sparks = new List<(LineRenderer lr, Vector3 tip)>();
+        if (r.outcome == Outcome.NoPenetration)
+        {
+            Vector3 t1 = Vector3.Cross(nrm, Mathf.Abs(Vector3.Dot(nrm, Vector3.up)) > 0.9f ? Vector3.right : Vector3.up).normalized;
+            Vector3 t2 = Vector3.Cross(nrm, t1);
+            for (int i = 0; i < 7; i++)
+            {
+                float a = i / 7f * Mathf.PI * 2f;
+                Vector3 d2 = (t1 * Mathf.Cos(a) + t2 * Mathf.Sin(a)) * 0.8f + nrm * 0.6f;
+                sparks.Add((NewLine("Spark", new Color(1f, 0.85f, 0.55f, 0.9f), 0.015f), hitW + d2.normalized * R * (0.07f + 0.03f * (i % 2))));
+            }
+        }
+        if (_resultPlate != null) _resultPlate.enabled = false;
 
         // UI 초기화
         _header.text = $"피격 분석  ·  {r.tankName}";
@@ -478,7 +636,22 @@ public class XRayHitCam : MonoBehaviour
             {
                 infoShown = true;
                 _info1.text = $"{ZoneKo(r.zone)}   장갑 {r.baseMm:0}mm  ·  입사각 {r.angle:0}°";
-                _info2.text = $"유효 장갑 {r.effMm:0}mm  /  관통력 {r.penMm:0}mm   →   <color=#ffb040><b>관통</b></color>";
+                _info2.text = r.outcome == Outcome.Ricochet
+                    ? $"입사각 {r.angle:0}°  >  도탄 한계각 {r.ricochetDeg:0}°   →   <color=#b8b4a8><b>도탄</b></color>"
+                    : r.outcome == Outcome.NoPenetration
+                    ? $"유효 장갑 {r.effMm:0}mm  /  관통력 {r.penMm:0}mm   →   <color=#b8b4a8><b>비관통</b></color>"
+                    : $"유효 장갑 {r.effMm:0}mm  /  관통력 {r.penMm:0}mm   →   <color=#ffb040><b>관통</b></color>";
+            }
+
+            // 도탄: 맞은 뒤 튕겨 나감 (0.9~1.4초) / 비관통: 맞은 자리에서 불꽃 (0.9~1.2초, 잠시 뒤 사라짐)
+            if (bounce != null)
+                DrawPartial(bounce, bouncePath, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((time - 0.9f) / 0.55f)));   // 실제 도탄 궤적
+            foreach (var sp in sparks)
+            {
+                float ks = Mathf.Clamp01((time - 0.9f) / 0.3f);
+                bool on = ks > 0f && time < 2.4f;
+                sp.lr.positionCount = on ? 2 : 0;
+                if (on) { sp.lr.SetPosition(0, hitW); sp.lr.SetPosition(1, Vector3.Lerp(hitW, sp.tip, ks)); }
             }
 
             // ③ 내부 경로 (0.9~1.5초) → ④ 파편 (1.5~2.0초)
@@ -508,23 +681,34 @@ public class XRayHitCam : MonoBehaviour
             foreach (var v in modVis)
             {
                 if (v == null || v.t0 < 0f) continue;
-                v.mat.color = Color.Lerp(v.from, v.to, Mathf.Clamp01((time - v.t0) / 0.35f));
+                SetModColor(v.mat, Color.Lerp(v.from, v.to, Mathf.Clamp01((time - v.t0) / 0.35f)));
             }
 
             // ⑥ 결과
             if (!resultShown && time >= resultAt)
             {
                 resultShown = true;
-                bool kill;
-                _result.text = ResultText(r, out kill);
-                _result.color = kill ? new Color(1f, 0.38f, 0.32f) : new Color(1f, 0.80f, 0.35f);
+                if (pen)
+                {
+                    bool kill;
+                    _result.text = ResultText(r, out kill);
+                    _result.color = kill ? new Color(1f, 0.38f, 0.32f) : new Color(1f, 0.80f, 0.35f);
+                }
+                else
+                {
+                    _result.text = r.outcome == Outcome.Ricochet ? "도탄" : "비관통";
+                    _result.color = new Color(0.05f, 0.05f, 0.05f);
+                    if (_resultPlate != null) _resultPlate.enabled = true;
+                }
             }
             yield return null;
         }
 
         _cg.alpha = 0f;
+        if (_resultPlate != null) _resultPlate.enabled = false;
         ClearStage();
         _play = null;
+        _playingPen = false;
     }
 
     private static void DrawPartial(LineRenderer lr, List<Vector3> pts, float k)
@@ -546,8 +730,8 @@ public class XRayHitCam : MonoBehaviour
     }
 
     // ── 문구 ────────────────────────────────────────────
-    private static Color StateColor(ModuleState s)
-        => s == ModuleState.Destroyed ? DeadColor : s == ModuleState.Damaged ? DamagedColor : HealthyColor;
+    // Tab 창과 같은 색: 정상 = 얼음빛, 손상 = 주황, 파괴 = 검정
+    private static Color StateColor(ModuleState s) => TankXRayViewer.StateColor(s, s == ModuleState.Damaged ? 0.5f : 1f);
 
     /// <summary>사람(승무원)인지. 프리팹에서 종류가 잘못 지정된 부품(예: T-34 Gun_Breech가 Loader)도 있어 이름으로 먼저 거른다</summary>
     private static bool IsCrew(ModuleDamageController m)

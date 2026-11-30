@@ -14,6 +14,7 @@ public class TankAIController : MonoBehaviour
     [SerializeField] private LoaderController loader;
     [SerializeField] private Transform turret;
     [SerializeField] private AIProfile profile;
+    public AIProfile Profile => profile;
     [SerializeField] private Transform player;
     [SerializeField] private TankCrewManagerBase crewManager;
 
@@ -77,12 +78,14 @@ public class TankAIController : MonoBehaviour
     {
         moduleManager = GetComponent<ModuleManager>();
         if (moduleManager != null)
-            moduleManager.OnTankDestroyed += Die;  
+            moduleManager.OnTankDestroyed += Die;
         else
             Debug.LogWarning($"[TankAI] {name}: ModuleManager 없음");
+        if (!Alive.Contains(this)) Alive.Add(this);
     }
     private void OnDisable()
     {
+        Alive.Remove(this);
         if (moduleManager != null)
             moduleManager.OnTankDestroyed -= Die;
     }
@@ -145,7 +148,22 @@ public class TankAIController : MonoBehaviour
             return;
         }
 
+        if (searching) { UpdateSearch(); return; }
+
         UpdateSuspicionAim();
+
+        // 순찰 경로가 없는 전차(증원·최종 보스): 가만히 서 있지 않고 플레이어 쪽으로 전진해 접촉을 찾음.
+        // (예전에는 벽 너머로도 플레이어가 보여서 곧바로 전투에 들어갔지만, 이제 시야가 가려지면 못 보므로 직접 찾아가야 함)
+        if (waypoints == null || waypoints.Length == 0)
+        {
+            if (player != null && Time.time >= nextAdvanceRepathAt)
+            {
+                nextAdvanceRepathAt = Time.time + 3f;
+                driver.SetSpeedMultiplier(patrolSpeedMul);
+                driver.SetDestination(player.position);
+            }
+            return;
+        }
 
         if (isWaiting)
         {
@@ -160,6 +178,13 @@ public class TankAIController : MonoBehaviour
 
         if (driver.IsArrived())
         {
+            // 머무는 시간이 거의 없는 순찰 지점은 서지 않고 그대로 지나감
+            // (지점마다 멈췄다 다시 가속하면, 가속이 느린 전차는 길 위에서 가다 서다를 반복하게 됨)
+            if (patrolWaitTime <= 0.5f && (loopWaypoints || waypointIndex < waypoints.Length - 1))
+            {
+                GoToNextWaypoint();
+                return;
+            }
             isWaiting = true;
             patrolWaitTimer = patrolWaitTime;
             driver.Stop();
@@ -172,10 +197,12 @@ public class TankAIController : MonoBehaviour
         if (!CanSeePlayer())
         {
             isReacting = false;
+            BeginSearch();
             ChangeState(State.Patrol);
             return;
         }
 
+        lastSeenPlayerPos = player.position;
         ClearSuspicion();
 
         if (!isReacting)
@@ -208,7 +235,14 @@ public class TankAIController : MonoBehaviour
 
             case CombatPhase.Advancing:
                 float dist = Vector3.Distance(transform.position, player.position);
-                if (dist > profile.preferredCombatRange)
+                if (flankActive && (Vector3.Distance(transform.position, flankPoint) < 18f || Time.time > flankUntil || dist < flankMinRadius * 0.6f))
+                {
+                    flankActive = false;                       // 옆으로 돌아 들어왔음 → 이제 플레이어 쪽으로
+                    Debug.Log($"[TankAI] {name} 우회 완료");
+                }
+                if (flankActive)
+                    driver.SetDestination(flankPoint);
+                else if (dist > profile.preferredCombatRange)
                     driver.SetDestination(player.position);
                 else
                     driver.Stop();
@@ -234,14 +268,151 @@ public class TankAIController : MonoBehaviour
         if (!gunner.IsGunnerDead())
             AimTurretAtPlayer();
 
-        switch (retreatPhase)
+        // 후퇴 사유가 사라지면(주포를 고쳤거나 포수 자리를 메웠으면) 다시 싸우러 나옴
+        if (!ShouldRetreat())
         {
-            case RetreatPhase.Reversing:
-                UpdateReversing();
-                break;
-            case RetreatPhase.Fleeing:
-                UpdateFleeing();
-                break;
+            retreatHolding = false;
+            ChangeState(State.Patrol);
+            return;
+        }
+
+        if (retreatHolding)
+        {
+            driver.Stop();
+            // 자리를 잡은 뒤에 플레이어가 다시 가까이 보이면 한 번 더 물러남
+            if (player != null && Vector3.Distance(transform.position, player.position) < retreatDistance && CanSeePlayer())
+            {
+                retreatHolding = false;
+                retreatStartPos = transform.position;
+                retreatHiddenTime = 0f;
+            }
+            return;
+        }
+
+        UpdateReversing();
+    }
+
+    // ── 우회 공격 ───────────────────────────────────────────
+    // 전투에 들어갈 때 한 번 정함:
+    //  - 근처(allySpreadRadius)에 아군 전차가 하나라도 있으면 → 그 아군에게서 멀어지는 쪽으로 돌아 들어감.
+    //    서로 반대쪽으로 갈라지므로, 여럿이 한 줄로 정면에서 오지 않고 플레이어를 양옆에서 조이게 됨
+    //  - 혼자일 때는 난이도 설정의 flankingChance 확률로 우회 (좌우는 무작위)
+    // 우회 지점 = 플레이어를 중심으로, 지금 다가가는 방향에서 flankAngleDeg만큼 옆으로 돌아간 자리 (거리는 지금 거리의 60%, 범위 제한).
+    // 거기까지는 길찾기로 가고(그동안에도 포는 플레이어를 겨누고 쏨), 도착하면 원래대로 플레이어 쪽으로 전진.
+    // 가는 길에 플레이어를 놓치면 수색으로 넘어감
+    private static readonly System.Collections.Generic.List<TankAIController> Alive = new System.Collections.Generic.List<TankAIController>();
+
+    [Header("Flanking (우회 공격)")]
+    [Tooltip("끄면 이 전차는 우회하지 않고 늘 정면으로 옴 (정면 장갑이 강점인 IS-2는 꺼 둠: 옆으로 돌면 약한 측면을 드러내므로)")]
+    [SerializeField] private bool canFlank = true;
+    [SerializeField] private float allySpreadRadius = 70f;    // 이 안에 아군이 있으면 갈라짐
+    [SerializeField] private float flankAngleDeg = 65f;       // 정면에서 옆으로 돌아가는 각도
+    [SerializeField] private float flankMinRadius = 60f;      // 우회 지점과 플레이어 사이 거리 범위
+    [SerializeField] private float flankMaxRadius = 220f;
+    [SerializeField] private float flankTimeout = 45f;        // 이 시간 안에 못 가면 포기하고 정면으로
+    private bool flankActive;
+    private Vector3 flankPoint;
+    private float flankUntil;
+
+    private void PlanFlank()
+    {
+        flankActive = false;
+        if (!canFlank || player == null || profile == null) return;
+        Vector3 me = transform.position;
+        Vector3 toPlayer = player.position - me; toPlayer.y = 0f;
+        float dist = toPlayer.magnitude;
+        if (dist < flankMinRadius) return;                      // 이미 가까우면 돌 것 없이 정면으로
+
+        // 근처의 아군
+        Vector3 sum = Vector3.zero; int n = 0;
+        foreach (var a in Alive)
+        {
+            if (a == null || a == this) continue;
+            if (Vector3.Distance(a.transform.position, me) < allySpreadRadius) { sum += a.transform.position; n++; }
+        }
+        if (n == 0 && UnityEngine.Random.value >= profile.flankingChance) return;
+
+        Vector3 dir = toPlayer / dist;
+        Vector3 rightOf = Vector3.Cross(Vector3.up, dir);
+        float side;
+        if (n > 0)
+        {
+            // 아군이 내 왼쪽에 있으면 오른쪽으로, 오른쪽에 있으면 왼쪽으로.
+            // 앞뒤로 나란히(종대) 있어 좌우를 가릴 수 없으면 순번으로 번갈아 좌우
+            float s = Vector3.Dot(sum / n - me, rightOf);
+            side = Mathf.Abs(s) > 3f ? -Mathf.Sign(s) : (Alive.IndexOf(this) % 2 == 0 ? 1f : -1f);
+        }
+        else side = UnityEngine.Random.value < 0.5f ? -1f : 1f;
+
+        float radius = Mathf.Clamp(dist * 0.6f, flankMinRadius, flankMaxRadius);
+        Vector3 fromPlayer = Quaternion.AngleAxis(side * flankAngleDeg, Vector3.up) * (-dir);
+        Vector3 want = player.position + fromPlayer * radius;
+        if (!UnityEngine.AI.NavMesh.SamplePosition(want, out var hit, 30f, UnityEngine.AI.NavMesh.AllAreas)) return;
+
+        flankPoint = hit.position;
+        flankUntil = Time.time + flankTimeout;
+        flankActive = true;
+        Debug.Log($"[TankAI] {name} 우회 공격: {(side > 0f ? "오른쪽" : "왼쪽")}으로 ({(n > 0 ? $"근처 아군 {n}대와 갈라짐" : "단독")})");
+    }
+
+    // ── 놓친 적 수색 ─────────────────────────────────────────
+    // 싸우던 플레이어가 건물·숲 뒤로 사라졌을 때:
+    //  ① 그 자리에 서서 마지막으로 본 곳에 포를 겨누고 잠깐 기다림 (다시 나오면 바로 쏠 수 있게)
+    //  ② 안 나오면 마지막으로 본 곳으로 직접 가 봄 (포는 계속 그쪽으로)
+    //  ③ 도착했는데도 없으면(또는 너무 오래 걸리면) 포기하고 원래 순찰로 돌아감
+    // 도중에 다시 보이면 바로 전투로 (UpdatePatrol 맨 앞의 발견 판정).
+    // (예전에는 시야를 잃는 일이 없어서 이 처리가 없었고, 멈춰서 쏘던 중에 놓치면 그 자리에 계속 서 있게 됐음)
+    [Header("Search (놓친 적 수색)")]
+    [SerializeField] private float searchHoldTime = 4f;       // 마지막으로 본 곳을 겨눈 채 기다리는 시간
+    [SerializeField] private float searchGiveUpTime = 40f;    // 가 보다가 포기하는 시간
+    private float nextAdvanceRepathAt;
+    private bool searching, searchMoving;
+    private float searchHoldUntil, searchGiveUpAt;
+    private Vector3 lastSeenPlayerPos;
+
+    private void BeginSearch()
+    {
+        if (player != null && lastSeenPlayerPos == Vector3.zero) lastSeenPlayerPos = player.position;
+        searching = true; searchMoving = false;
+        searchHoldUntil = Time.time + searchHoldTime;
+        searchGiveUpAt = Time.time + searchHoldTime + searchGiveUpTime;
+        isWaiting = false;
+        driver.Stop();
+        Debug.Log($"[TankAI] {name} 시야에서 놓침 → 마지막으로 본 곳을 겨누고 대기");
+    }
+
+    private void UpdateSearch()
+    {
+        // 포는 마지막으로 본 곳을 계속 겨눔
+        if (gunner != null && !gunner.IsGunnerDead())
+        {
+            ShellData shellData = (loader as ITankLoader)?.GetLoadedShell();
+            gunner.SetAimTarget(lastSeenPlayerPos + Vector3.up * 1.5f, shellData);
+        }
+
+        if (Time.time < searchHoldUntil) return;                       // ① 기다림
+
+        if (!searchMoving)                                             // ② 가 봄
+        {
+            searchMoving = true;
+            driver.SetSpeedMultiplier(1f);
+            driver.SetDestination(lastSeenPlayerPos);
+            Debug.Log($"[TankAI] {name} 마지막으로 본 곳으로 이동");
+            return;
+        }
+
+        if (driver.IsArrived() || Time.time > searchGiveUpAt)          // ③ 포기 → 순찰
+        {
+            searching = false; searchMoving = false;
+            driver.SetSpeedMultiplier(patrolSpeedMul);
+            driver.Stop();
+            Debug.Log($"[TankAI] {name} 수색 포기 → 순찰로 복귀");
+            if (waypoints != null && waypoints.Length > 0)
+            {
+                isWaiting = true;
+                patrolWaitTimer = Mathf.Max(patrolWaitTime, 2f);
+                waypointIndex = Mathf.Clamp(waypointIndex - 1, -1, waypoints.Length - 1);   // 가던 순찰 지점부터 다시
+            }
         }
     }
 
@@ -265,33 +436,49 @@ public class TankAIController : MonoBehaviour
         GoToWaypoint((waypointIndex + 1) % waypoints.Length);
     }
 
+    private static readonly RaycastHit[] _sightHits = new RaycastHit[16];
+    private int _sightMask = -1;
+
+    /// <summary>
+    /// 플레이어 전차가 보이는지: 탐지 거리 안이고, 눈(포탑 높이)에서 플레이어 전차까지 시야가 트여 있어야 함.
+    ///  - 건물·담·나무·언덕(Default·Ground 레이어의 충돌체)이 가리면 못 봄.
+    ///    (프리팹의 Occluder Mask가 비어 있어서 예전에는 아무것도 시야를 가리지 못했고, 건물 너머로도 봤음
+    ///     → 비어 있으면 Default + Ground를 씀)
+    ///  - 전차는 크니까 한 점이 아니라 포탑 위쪽과 차체 가운데 두 곳을 봄: 둘 중 하나라도 보이면 발견 (나무줄기 하나에 완전히 가려지지 않게)
+    ///  - 자기 자신·플레이어 전차의 충돌체, 트리거(연기·불)는 가리는 것으로 치지 않음
+    /// </summary>
     private bool CanSeePlayer()
     {
-        if (player == null)
-        {
-            Debug.Log("[TankAI] player is null");
-            return false;
-        }
+        if (player == null) return false;
 
         Vector3 eyePos = transform.position + eyeOffset;
-        Vector3 toPlayer = player.position - eyePos;
-        float dist = toPlayer.magnitude;
-
         float effectiveRange = profile.detectionRange * (isCommanderDead ? commanderDeadRangeMul : 1f);
-        if (dist > effectiveRange)
+        if ((player.position - eyePos).magnitude > effectiveRange) return false;
+
+        if (_sightMask == -1)
+            _sightMask = occluderMask.value != 0 ? occluderMask.value : LayerMask.GetMask("Default", "Ground");
+
+        Transform playerRoot = player.root;
+        // 포탑 위쪽(약 2.4m)과 차체 가운데(약 1.2m)
+        if (SightClear(eyePos, player.position + Vector3.up * 2.4f, playerRoot)) return true;
+        if (SightClear(eyePos, player.position + Vector3.up * 1.2f, playerRoot)) return true;
+        return false;
+    }
+
+    private bool SightClear(Vector3 from, Vector3 to, Transform playerRoot)
+    {
+        Vector3 d = to - from;
+        float dist = d.magnitude;
+        if (dist < 0.01f) return true;
+        int n = Physics.RaycastNonAlloc(from, d / dist, _sightHits, dist, _sightMask, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < n; i++)
         {
-            Debug.Log($"[TankAI] {name} too far: dist={dist:0.0} range={effectiveRange:0.0}");
+            Transform t = _sightHits[i].collider.transform;
+            if (t.IsChildOf(transform) || (playerRoot != null && t.IsChildOf(playerRoot))) continue;
+            Debug.DrawLine(from, _sightHits[i].point, Color.red);
             return false;
         }
-
-        if (Physics.Raycast(eyePos, toPlayer.normalized, out var hit, dist, occluderMask))
-        {
-            Debug.DrawLine(eyePos, hit.point, Color.red);
-            Debug.Log($"[TankAI] {name} Blocked by {hit.collider.gameObject.name}");
-            return false;
-        }
-
-        Debug.DrawLine(eyePos, player.position, Color.green);
+        Debug.DrawLine(from, to, Color.green);
         return true;
     }
 
@@ -406,22 +593,54 @@ public class TankAIController : MonoBehaviour
         return canRetreat && (gunBroken || gunnerLost);
     }
 
+    // ── 후퇴: 뒤꽁무니를 보이지 않고 후진으로 ─────────────────────
+    // 싸울 수 없게 됐을 때(주포·폐쇄기 파손, 포수 상실) 약한 뒷면을 드러내며 돌아서 달아나지 않고,
+    // 정면 장갑을 플레이어 쪽에 둔 채 뒤로 물러남.
+    //  - 뒤로 갈 방향: 플레이어 반대쪽. 그쪽이 막혀 있으면(건물·내비메시 끝) 좌우 30°, 60°로 비켜서 물러남
+    //  - 끝: 충분히(retreatDistance) 물러났거나, 엄폐물 뒤로 들어가 플레이어가 2초 넘게 안 보이면 그 자리에서 버팀
+    //  - 사방이 막혔으면 그 자리에서 정면을 유지한 채 버팀
+    private static readonly float[] RetreatAngles = { 0f, 30f, -30f, 60f, -60f };
+    private Vector3 retreatStartPos;
+    private float retreatHiddenTime;
+    private bool retreatHolding;
+
     private void UpdateReversing()
     {
-        reverseTimer -= Time.deltaTime;
+        if (player == null) { driver.Stop(); return; }
 
-        if (player != null)
+        Vector3 pos = transform.position;
+        Vector3 away = pos - player.position; away.y = 0f;
+        if (away.sqrMagnitude < 0.01f) away = -transform.forward;
+        away.Normalize();
+
+        // 뒤로 6m가 트여 있는 방향을 고름
+        Vector3 from = pos;
+        if (NavMesh.SamplePosition(pos, out var here, 4f, NavMesh.AllAreas)) from = here.position;
+        bool found = false; Vector3 dir = away;
+        foreach (float ang in RetreatAngles)
         {
-            Vector3 awayDir = (transform.position - player.position).normalized;
-            Vector3 reverseTarget = transform.position + awayDir * 5f;
-            driver.SetReverseDestination(reverseTarget);
+            Vector3 d = Quaternion.AngleAxis(ang, Vector3.up) * away;
+            if (NavMesh.Raycast(from, from + d * 6f, out _, NavMesh.AllAreas)) continue;   // 막힘
+            dir = d; found = true; break;
+        }
+        if (!found)
+        {
+            retreatHolding = true;
+            driver.Stop();
+            Debug.Log($"[TankAI] {name} 뒤가 막혀 그 자리에서 버팀");
+            return;
         }
 
-        if (reverseTimer <= 0f)
+        // 후진: 차체 뒤쪽을 dir로 맞추며 뒤로 감 (= 정면은 플레이어 쪽을 향한 채)
+        driver.SetReverseDestination(pos - dir * 5f);
+
+        retreatHiddenTime = CanSeePlayer() ? 0f : retreatHiddenTime + Time.deltaTime;
+        Vector3 moved = pos - retreatStartPos; moved.y = 0f;
+        if (moved.magnitude >= retreatDistance || retreatHiddenTime > 2f)
         {
-            retreatPhase = RetreatPhase.Fleeing;
-            TrySetFleeDestination();
-            Debug.Log("[TankAI] Reverse done -> flee");
+            retreatHolding = true;
+            driver.Stop();
+            Debug.Log($"[TankAI] {name} 후퇴 완료 ({(retreatHiddenTime > 2f ? "엄폐물 뒤로 들어감" : $"{moved.magnitude:0}m 물러남")})");
         }
     }
 
@@ -498,6 +717,8 @@ public class TankAIController : MonoBehaviour
             combatPhase = CombatPhase.Sniping;
             phaseTimer = snipingDuration;
             isReacting = false;
+            searching = false; searchMoving = false;
+            PlanFlank();
         }
         else if (next == State.Retreat)
         {
@@ -505,8 +726,12 @@ public class TankAIController : MonoBehaviour
             retreatPhase = RetreatPhase.Reversing;
             reverseTimer = reverseTime;
             hasRetreatDestination = false;
+            retreatStartPos = transform.position;
+            retreatHiddenTime = 0f;
+            retreatHolding = false;
+            searching = false; searchMoving = false; flankActive = false;
             driver.Stop();
-            Debug.Log("[TankAI] Retreat start -> reverse phase");
+            Debug.Log("[TankAI] Retreat start -> 후진으로 물러남");
         }
     }
 

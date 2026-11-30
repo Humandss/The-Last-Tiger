@@ -10,6 +10,7 @@ public abstract class FireController : MonoBehaviour
 
     [Header("Projectiles")]
     [SerializeField] private BallisticManager APShell;
+    public BallisticManager APShellPrefab => APShell;
     [SerializeField] private BallisticManager HEShell;
 
     [Header("Effects")]

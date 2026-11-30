@@ -6,6 +6,7 @@ public abstract class TankGunner : MonoBehaviour
 {
     [SerializeField] protected Transform turretYaw;
     [SerializeField] protected Transform gunPitch;
+    public Transform TurretYawPivot => turretYaw;
     protected LoaderController loader;
     protected SoundController soundController;
     protected ITankLoader loaderFunc;
@@ -72,16 +73,94 @@ public abstract class TankGunner : MonoBehaviour
         Vector3 flat = Vector3.ProjectOnPlane(to, Vector3.up);
         if (flat.sqrMagnitude < 0.0001f) return;
 
-        Quaternion targetYaw = Quaternion.LookRotation(flat, Vector3.up);
-        turretYaw.rotation = Quaternion.RotateTowards(
-            turretYaw.rotation, targetYaw, yawSpeedDeg * Time.deltaTime * gunnerMul);
+        // 포탑은 부모(차체) 기준으로 좌우로만 돎 → 차체가 쏠려 기울어도 포탑이 차체에서 들뜨지 않음
+        Transform par = turretYaw.parent;
+        Vector3 local = par != null ? par.InverseTransformDirection(to) : to;
+        float targetYaw = Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
+        float cur = turretYaw.localEulerAngles.y;
+        float next = StepAngleWithInertia(cur, targetYaw, ref _yawVel, yawSpeedDeg * gunnerMul);
+        turretYaw.localRotation = Quaternion.Euler(0f, next, 0f);
+    }
+
+    // ===== 관성 =====
+    // 수십 톤짜리 포탑과 긴 포신은 바로 최고 속도로 돌지 못하고, 멈출 때도 서서히 느려짐.
+    //  - 돌기 시작: inertiaSpinUpTime 동안 최고 속도까지 가속
+    //  - 멈출 때: 목표 각도에 맞춰 미리 감속 (남은 각도에서 설 수 있는 속도까지만) → 지나치지 않고 부드럽게 섬
+    //  - 방향을 바꾸면 먼저 감속한 뒤 반대로 돎
+    [Header("Inertia")]
+    [SerializeField] protected float inertiaSpinUpTime = 0.45f;   // 최고 속도까지 걸리는 시간(초)
+    [SerializeField] protected float inertiaBrakeRatio = 1.6f;    // 가속 대비 감속 세기
+    protected float _yawVel, _pitchVel;                            // 지금 도는 속도 (도/초, 부호 있음)
+
+    protected float StepAngleWithInertia(float cur, float target, ref float vel, float maxSpeed)
+    {
+        float dt = Time.deltaTime;
+        if (dt <= 0f) return cur;
+        maxSpeed = Mathf.Max(0.01f, maxSpeed);
+        float delta = Mathf.DeltaAngle(cur, target);
+        float accel = maxSpeed / Mathf.Max(0.02f, inertiaSpinUpTime);
+        float brake = accel * Mathf.Max(1f, inertiaBrakeRatio);
+        // 남은 각도 안에서 설 수 있는 가장 빠른 속도
+        float want = Mathf.Sign(delta) * Mathf.Min(maxSpeed, Mathf.Sqrt(2f * brake * Mathf.Abs(delta)));
+        bool slowing = Mathf.Abs(want) < Mathf.Abs(vel) || want * vel < 0f;
+        vel = Mathf.MoveTowards(vel, want, (slowing ? brake : accel) * dt);
+        float step = vel * dt;
+        if (Mathf.Abs(delta) < 0.03f && Mathf.Abs(vel) < 2f) { vel = 0f; return target; }
+        if (step * delta > 0f && Mathf.Abs(step) >= Mathf.Abs(delta)) { vel = 0f; return target; }
+        return cur + step;
+    }
+
+    // ===== 격파되면 포신이 힘없이 처짐 =====
+    private bool _drooping;
+    private ModuleManager _droopSource;
+
+    protected virtual void OnEnable()
+    {
+        if (_droopSource == null) _droopSource = GetComponentInParent<ModuleManager>();
+        if (_droopSource != null) { _droopSource.OnTankDestroyed -= Droop; _droopSource.OnTankDestroyed += Droop; }
+    }
+
+    protected virtual void OnDestroy()
+    {
+        if (_droopSource != null) _droopSource.OnTankDestroyed -= Droop;
+    }
+
+    /// <summary>전차가 격파됐을 때: 포신이 받쳐 주는 힘을 잃고 아래로 떨어져 끝까지 처짐 (살짝 튕긴 뒤 멈춤)</summary>
+    public void Droop()
+    {
+        if (_drooping || gunPitch == null || !gameObject.activeInHierarchy) return;
+        _drooping = true;
+        StartCoroutine(DroopRoutine());
+    }
+
+    private System.Collections.IEnumerator DroopRoutine()
+    {
+        yield return new WaitForSeconds(Random.Range(0.25f, 0.7f));
+        if (gunPitch == null) yield break;
+        float limit = Mathf.Max(pitchLimits.x, pitchLimits.y);      // 로컬 x가 클수록 포신이 아래로
+        float x = NormalizeAngle(gunPitch.localEulerAngles.x), v = 0f;
+        int bounces = 0;
+        while (gunPitch != null && bounces < 3)
+        {
+            v += 70f * Time.deltaTime;                               // 무게로 점점 빨리 떨어짐
+            x += v * Time.deltaTime;
+            if (x >= limit)
+            {
+                x = limit;
+                if (v < 6f) break;
+                v = -v * 0.28f; bounces++;                           // 받침에 닿아 살짝 튕김
+            }
+            var e = gunPitch.localEulerAngles; e.x = x; gunPitch.localEulerAngles = e;
+            yield return null;
+        }
+        if (gunPitch != null) { var e = gunPitch.localEulerAngles; e.x = limit; gunPitch.localEulerAngles = e; }
     }
 
     protected void DriveGunPitchToTarget()
     {
+        if (_drooping) return;                                       // 격파돼 포신이 처진 뒤에는 움직이지 않음
         float cur = NormalizeAngle(gunPitch.localEulerAngles.x);
-        float next = Mathf.MoveTowardsAngle(
-            cur, pitchTargetLocalX, pitchSpeedDeg * Time.deltaTime * gunnerMul);
+        float next = StepAngleWithInertia(cur, pitchTargetLocalX, ref _pitchVel, pitchSpeedDeg * gunnerMul);
         var e = gunPitch.localEulerAngles;
         e.x = next;
         gunPitch.localEulerAngles = e;

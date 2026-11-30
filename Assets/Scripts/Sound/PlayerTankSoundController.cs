@@ -43,6 +43,20 @@ public class PlayerTankSoundController : SoundController
     [SerializeField] private float startIdlePrerollTime = 0.25f;
     [SerializeField] private bool debugEngineState = false;
 
+    [Header("Engine Blend (회전수에 따라 세 소리를 연속으로 섞음)")]
+    [Tooltip("켜면: 공회전·저회전·고회전 소리를 동시에 틀어 놓고 회전수에 따라 볼륨과 음높이를 부드럽게 섞음. 끄면 예전처럼 하나씩 갈아 끼움")]
+    [SerializeField] private bool smoothEngineBlend = true;
+    [Tooltip("공회전에서 최고 회전까지 올라가는 데 걸리는 시간(초)")]
+    [SerializeField] private float revUpTime = 1.1f;
+    [Tooltip("최고 회전에서 공회전까지 내려오는 데 걸리는 시간(초). 엔진은 올라갈 때보다 천천히 가라앉음")]
+    [SerializeField] private float revDownTime = 2.2f;
+    [Tooltip("회전수 1.0으로 치는 속도 (m/s)")]
+    [SerializeField] private float engineTopSpeed = 6f;
+    [Tooltip("저회전 소리가 가장 크게 들리는 회전수 (0~1)")]
+    [SerializeField, Range(0.2f, 0.7f)] private float lowLayerPeak = 0.42f;
+    [Tooltip("회전수에 따른 음높이 변화 폭 (0.1 = 층마다 ±5% 안팎)")]
+    [SerializeField, Range(0f, 0.3f)] private float enginePitchRange = 0.12f;
+
     [Header("Radio Effect")]
     [SerializeField] private AudioClip[] radioOn;
     [SerializeField] private float radioOnVolume;
@@ -113,6 +127,13 @@ public class PlayerTankSoundController : SoundController
     private AudioSource activeEngineLoop;
     private AudioSource inactiveEngineLoop;
     private Coroutine crossfadeRoutine;
+    // 연속 섞기용
+    private AudioSource engineLoopC;       // 세 번째 층 (고회전)
+    private float engineRpm;               // 0 = 공회전, 1 = 최고 회전
+    private float engineMaster;            // 시동 직후 0 → 1
+    private AudioSource engineThrottleSrc; // 가속음 전용 (볼륨으로 켜고 끔)
+    private float throttleGain;
+    private float basePitchA = 1f, basePitchB = 1f, basePitchC = 1f;
 
     private ModuleDamageController engineModule;
     private readonly HashSet<string> busySpeakers = new HashSet<string>();
@@ -344,6 +365,12 @@ public class PlayerTankSoundController : SoundController
 
         if (hasCommandInput) idleForcedWhileNoInput = false;
 
+        if (smoothEngineBlend)
+        {
+            UpdateEngineBlend(currentSpeed, targetThrottle, targetPivot, targetSteer, forwardThrottle, hasCommandInput);
+            return;
+        }
+
         if (!startupIdleTransition && forceCutToIdleOnNoInput && !hasCommandInput && noDriveInputTimer >= idleForceDelay && currentSpeed <= forceIdleCutMaxSpeed)
         {
             if (!idleForcedWhileNoInput)
@@ -388,6 +415,118 @@ public class PlayerTankSoundController : SoundController
         SetEngineLoopState(nextState);
     }
 
+    // ── 연속 섞기 ─────────────────────────────────────────────
+    /// <summary>
+    /// 엔진 회전수(0~1)를 입력과 속도에서 구해 부드럽게 따라가게 하고, 세 소리(공회전·저회전·고회전)를 그 값으로 섞음.
+    ///  - 목표 회전수 = 속도에 따른 기본 + 밟고 있을 때의 부하 (느릴 때 세게 밟으면 더 높이 = 가속할 때 으르렁)
+    ///  - 발을 떼면 관성으로 굴러가는 동안 낮은 회전으로, 멈추면 공회전으로 천천히 가라앉음 (뚝 끊기지 않음)
+    ///  - 제자리 선회는 속도가 없어도 회전수가 올라감
+    /// </summary>
+    private void UpdateEngineBlend(float currentSpeed, float targetThrottle, float targetPivot, float targetSteer, float forwardThrottle, bool hasCommandInput)
+    {
+        float speed01 = Mathf.Clamp01(currentSpeed / Mathf.Max(0.1f, engineTopSpeed));
+        float demand = Mathf.Max(Mathf.Abs(targetThrottle), Mathf.Abs(targetPivot), Mathf.Abs(targetSteer) * 0.6f);
+        float target = hasCommandInput
+            ? Mathf.Clamp01(speed01 * 0.72f + demand * (0.30f + 0.28f * (1f - speed01)))
+            : speed01 * 0.35f;
+        float rate = target > engineRpm ? 1f / Mathf.Max(0.05f, revUpTime) : 1f / Mathf.Max(0.05f, revDownTime);
+        // 목표에 가까워질수록 느려지게 (기계적으로 딱 멈추지 않게)
+        float step = rate * Time.deltaTime * Mathf.Lerp(0.6f, 1f, Mathf.Clamp01(Mathf.Abs(target - engineRpm) / 0.25f));
+        engineRpm = Mathf.MoveTowards(engineRpm, target, step);
+        ApplyEngineBlend();
+
+        // 가속음: 밟는 동안에만 들리고, 속도가 붙거나 발을 떼면 잦아들다 멈춤.
+        // (가속음 파일은 43초짜리 긴 녹음이라 한 번 틀어 두면 전차가 선 뒤에도 계속 들렸음 → 전용 소리 채널에서 볼륨으로 제어)
+        bool pressing = forwardThrottle >= throttleTriggerThreshold;
+        bool throttleEdge = pressing && prevForwardThrottle < throttleTriggerThreshold;
+        prevForwardThrottle = forwardThrottle;
+        if (engineThrottleClip != null)
+        {
+            if (engineThrottleSrc == null && engineLoopA != null)
+            {
+                engineThrottleSrc = EnsureSecondaryLoopSource(engineLoopA, "Audio_EngineThrottle");
+                if (engineThrottleSrc != null) { engineThrottleSrc.loop = false; engineThrottleSrc.playOnAwake = false; engineThrottleSrc.volume = 0f; }
+            }
+            if (engineThrottleSrc != null)
+            {
+                if (throttleEdge && !engineThrottleSrc.isPlaying && engineRpm < 0.45f)
+                {
+                    engineThrottleSrc.clip = engineThrottleClip;
+                    engineThrottleSrc.time = 0f;
+                    engineThrottleSrc.volume = 0f;
+                    engineThrottleSrc.Play();
+                    throttleGain = 0f;
+                }
+                float want = pressing ? 0.7f * Mathf.Clamp01(1.15f - speed01 * 1.3f) : 0f;   // 가속 중에 가장 크고, 속도가 붙으면 잦아듦
+                throttleGain = Mathf.MoveTowards(throttleGain, want, (want > throttleGain ? 4f : 1.8f) * Time.deltaTime);
+                if (engineThrottleSrc.isPlaying)
+                {
+                    engineThrottleSrc.volume = throttleGain * engineMaster;
+                    if (throttleGain <= 0.001f && want <= 0f) engineThrottleSrc.Stop();
+                }
+            }
+        }
+    }
+
+    /// <summary>회전수 → 세 층의 볼륨(같은 세기로 넘어가는 곡선)과 음높이</summary>
+    private void ApplyEngineBlend()
+    {
+        if (engineLoopA == null) return;
+        float r = Mathf.Clamp01(engineRpm);
+        float peak = Mathf.Clamp(lowLayerPeak, 0.2f, 0.7f), top = 0.92f;
+        float wIdle, wLow, wSpeed;
+        if (r <= peak)
+        {
+            float t = r / peak * Mathf.PI * 0.5f;
+            wIdle = Mathf.Cos(t); wLow = Mathf.Sin(t); wSpeed = 0f;
+        }
+        else
+        {
+            float t = Mathf.Clamp01((r - peak) / (top - peak)) * Mathf.PI * 0.5f;
+            wIdle = 0f; wLow = Mathf.Cos(t); wSpeed = Mathf.Sin(t);
+        }
+        float pr = enginePitchRange;
+        SetLayer(engineLoopA, wIdle,  basePitchA * (1f + pr * 0.6f * Mathf.Clamp01(r / peak)));
+        SetLayer(engineLoopB, wLow,   basePitchB * (1f - pr * 0.5f + pr * Mathf.Clamp01(r / top)));
+        SetLayer(engineLoopC, wSpeed, basePitchC * (1f - pr * 0.5f + pr * Mathf.Clamp01((r - peak) / (1f - peak))));
+    }
+
+    private void SetLayer(AudioSource src, float weight, float pitch)
+    {
+        if (src == null) return;
+        src.volume = Mathf.Clamp01(weight) * engineMaster;
+        src.pitch = pitch;
+    }
+
+    /// <summary>세 층에 소리를 걸고 모두 재생 (볼륨 0에서 시작). 시동이 걸릴 때 한 번</summary>
+    private void StartEngineLayers()
+    {
+        if (crossfadeRoutine != null) { StopCoroutine(crossfadeRoutine); crossfadeRoutine = null; }
+        if (engineLoopC == null && engineLoopA != null)
+        {
+            engineLoopC = EnsureSecondaryLoopSource(engineLoopA, "Audio_EngineLoop_Blend2");
+            if (engineLoopC != null) { engineLoopC.loop = true; engineLoopC.playOnAwake = false; }
+        }
+        void Arm(AudioSource src, AudioClip clip)
+        {
+            if (src == null) return;
+            src.Stop();
+            src.clip = clip != null ? clip : engineIdleClip;
+            src.loop = true;
+            src.volume = 0f;
+            if (src.clip != null)
+            {
+                src.time = UnityEngine.Random.Range(0f, Mathf.Max(0f, src.clip.length - 0.05f));   // 층마다 시작 위치를 달리해 겹쳐 울리지 않게
+                src.Play();
+            }
+        }
+        Arm(engineLoopA, engineIdleClip);
+        Arm(engineLoopB, engineRpmLowClip);
+        Arm(engineLoopC, engineRpmSpeedClip);
+        engineRpm = 0f;
+        currentEngineLoopState = EngineLoopState.Idle;
+    }
+
     private void ForceIdleLoopHard()
     {
         if (crossfadeRoutine != null)
@@ -420,6 +559,24 @@ public class PlayerTankSoundController : SoundController
         }
 
         startupIdleTransition = true;
+
+        if (smoothEngineBlend)
+        {
+            // 세 층을 모두 틀고 전체 세기를 0 → 1로 (시동음 꼬리와 겹치며 공회전이 올라옴)
+            StartEngineLayers();
+            float d = Mathf.Max(0.01f, fadeDuration), e = 0f;
+            while (e < d)
+            {
+                e += Time.unscaledDeltaTime;
+                engineMaster = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(e / d));
+                ApplyEngineBlend();
+                yield return null;
+            }
+            engineMaster = 1f;
+            ApplyEngineBlend();
+            startupIdleTransition = false;
+            yield break;
+        }
 
         if (crossfadeRoutine != null)
         {
@@ -541,16 +698,17 @@ public class PlayerTankSoundController : SoundController
 
         activeEngineLoop = engineLoopA;
         inactiveEngineLoop = engineLoopB;
+        if (engineLoopA != null) basePitchA = basePitchB = basePitchC = engineLoopA.pitch;
     }
 
-    private AudioSource EnsureSecondaryLoopSource(AudioSource template)
+    private AudioSource EnsureSecondaryLoopSource(AudioSource template, string childName = "Audio_EngineLoop_Blend")
     {
         if (template == null) return null;
 
-        Transform child = transform.Find("Audio_EngineLoop_Blend");
+        Transform child = transform.Find(childName);
         if (child == null)
         {
-            var go = new GameObject("Audio_EngineLoop_Blend");
+            var go = new GameObject(childName);
             go.transform.SetParent(transform, false);
             child = go.transform;
         }
@@ -643,6 +801,9 @@ public class PlayerTankSoundController : SoundController
         if (crossfadeRoutine != null) { StopCoroutine(crossfadeRoutine); crossfadeRoutine = null; }
         if (engineLoopA != null) engineLoopA.Stop();
         if (engineLoopB != null) engineLoopB.Stop();
+        if (engineLoopC != null) engineLoopC.Stop();
+        if (engineThrottleSrc != null) engineThrottleSrc.Stop();
+        engineRpm = 0f; engineMaster = 0f; throttleGain = 0f;
         if (engineOneShotSource != null) engineOneShotSource.Stop();
     }
 
@@ -917,7 +1078,7 @@ public class PlayerTankSoundController : SoundController
             subtitleManager.Show(cue, duration);
 
         }
-            
+
     }
 
 }

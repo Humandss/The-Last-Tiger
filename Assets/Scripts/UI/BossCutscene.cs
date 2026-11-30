@@ -10,6 +10,7 @@ using UnityEngine.UI;
 /// 최종 보스 IS-2 등장 컷씬 .
 ///  ① 쌍안경 시점: 게임 속 쌍안경 화면으로, 멀리서 다가오는 IS-2를 점점 줌인 + 우리 전차장 "젠장! 저건 무슨 괴물이야!" (손떨림)
 ///  ② 궤도: 땅바닥 높이에서 멈춰 선 거대한 궤도를 올려다봄 (아직 시동 전, 정적)
+///  ②' 격파 표시: 포탑 옆면에 바짝 붙어, 붉은 별 → 격파 표시 별 → 구호 → 번호를 앞에서 뒤로 천천히 훑음 (말 없이. 이 전차가 잡아 온 것들)
 ///  ③ 전차장: 큐폴라에 선 소련군 전차장이 쌍안경으로 한번 쓱 훑어보고, 내려놓은 뒤 뚜껑을 당기며 천천히 안으로
 ///  ④ 포효: 시동이 걸린 뒤에야 출발. 엔진이 으르렁거리며 배기 연기, 화면 흔들림. 낮은 각도에서 포탑이 천천히 이쪽으로 돌아옴 (이름 카드 없이)
 /// 소련군 전차장 대사: Resources/Voice/Situations/I-1_is2_crew_1, I-2_is2_crew_2 (러시아어, 무전 효과, 화자 이름 빨간색, 없으면 자막만)
@@ -28,8 +29,9 @@ public class BossCutscene : MonoBehaviour
     // 샷 경계 (실제 초)
     private const float T1 = 5.8f;            // 쌍안경 시점 끝 (멀리서 천천히 줌인)
     private const float T2 = 8.4f;            // 궤도 샷 끝
-    private const float T3 = 15.8f;           // 전차장 샷 끝
-    private const float T4 = 24.0f;           // 전체 끝
+    private const float TK = 11.4f;           // 격파 표시 샷 끝 (포탑 옆의 별·구호를 천천히 훑음)
+    private const float T3 = 18.8f;           // 전차장 샷 끝
+    private const float T4 = 27.0f;           // 전체 끝
     private const float DriveSpeed = 1.6f;    // 컷씬 중 전진 속도 (m/s, 게임 시간)
     private const float StartYaw = -40f;      // 처음 포탑이 왼쪽을 보고 있다가 ④에서 이쪽으로 돌아옴
 
@@ -102,6 +104,8 @@ public class BossCutscene : MonoBehaviour
         Vector3 fwd0 = Flat(tank.forward), right0 = Vector3.Cross(Vector3.up, fwd0);
         Transform turret = FindDeep(tank, "IS_2_Turret") ?? FindByContains(tank, "Turret") ?? tank;
         Quaternion turretRest = turret.localRotation;
+        var turretMf = turret.GetComponent<MeshFilter>();
+        Vector3 turretCenterL = turretMf != null && turretMf.sharedMesh != null ? turretMf.sharedMesh.bounds.center : Vector3.zero;
         Vector3 cupTopL = turret.InverseTransformPoint(CupolaTop(turret, fwd0, right0, out float cupR));
         var hinge = BuildHatch(turret, turret.TransformPoint(cupTopL), cupR, fwd0, out Quaternion lidOpen, out Quaternion lidClosed);
         var crew = BuildCrew(turret, turret.TransformPoint(cupTopL), fwd0, out ArmRig armL, out ArmRig armR, out Transform chest, out Transform head);
@@ -133,16 +137,17 @@ public class BossCutscene : MonoBehaviour
                 Vector3 step = fwd * (DriveSpeed * drive * Time.deltaTime);
                 if (_agent != null && _agent.enabled && _agent.isOnNavMesh) _agent.Move(step); else tank.position += step;
             }
+            SettleOnGround(tank);   // 궤도가 지형에 묻히거나 뜨지 않게 (궤도를 가까이서 잡는 샷이 있어서 눈에 띔)
 
-            // 포탑: 왼쪽을 보다가 ④에서 천천히 이쪽으로
-            float yaw = Mathf.Lerp(StartYaw, endYaw, Mathf.SmoothStep(0f, 1f, (t - (T3 + 1.8f)) / 3.6f));
+            // 포탑: 왼쪽을 보다가 ④에서 시동이 걸린 뒤 천천히 이쪽으로 (시동 전에는 움직이지 않음)
+            float yaw = Mathf.Lerp(StartYaw, endYaw, Mathf.SmoothStep(0f, 1f, (t - (T3 + 3.3f)) / 3.2f));   // 시동이 걸려 한 번 으르렁댄 뒤에야 (출발과 함께) 포탑이 돎
             turret.localRotation = turretRest;
             turret.rotation = Quaternion.AngleAxis(yaw, tank.up) * turret.rotation;
             Vector3 tfwd = Quaternion.AngleAxis(yaw, Vector3.up) * fwd, tright = Vector3.Cross(Vector3.up, tfwd);
             Vector3 cup = turret.TransformPoint(cupTopL);
 
             // 전차장·해치 (③이 끝날 때까지)
-            float ts = t - T2;
+            float ts = t - TK;
             // 쌍안경을 내리며 중얼거림 → 내려가며 지시 (건너뛰면 생략)
             // 쌍안경으로 줌인하며 우리 전차장이 중얼거림
             if (!said0 && t > 2.4f && t < T1) { said0 = true; Say("H-1_is2_monster", "전차장", "젠장! 저건 무슨 괴물이야!", 2.2f, null); }
@@ -183,10 +188,20 @@ public class BossCutscene : MonoBehaviour
                 fov = Mathf.Lerp(46f, 40f, k);
                 // 시동 전이라 흔들림 없이 정적으로
             }
+            else if (t < TK)
+            {
+                // ②' 격파 표시: 포탑 왼쪽 면에 바짝 붙어 앞 → 뒤로 천천히 미끄러짐 (왼쪽 면의 글씨는 뒤쪽으로 읽힘)
+                //   표시 한가운데 = 포탑 메시 중심에서 뒤로 0.25m, 아래로 0.13m, 옆면(±1.1m)
+                float k = Mathf.SmoothStep(0f, 1f, (t - T2) / (TK - T2));
+                Vector3 mark = turret.TransformPoint(turretCenterL) - tfwd * 0.25f - Vector3.up * 0.13f - tright * 1.1f;
+                focus = mark + tfwd * Mathf.Lerp(0.55f, -0.45f, k);
+                pos = focus - tright * 2.1f + tfwd * Mathf.Lerp(0.5f, 0.15f, k) + Vector3.up * 0.12f;
+                fov = Mathf.Lerp(27f, 24f, k);
+            }
             else if (t < T3)
             {
                 // ③ 전차장: 포탑 왼쪽 앞에서 올려다보며 천천히 다가감
-                float k = (t - T2) / (T3 - T2);
+                float k = (t - TK) / (T3 - TK);
                 float down = Mathf.SmoothStep(0f, 1f, (ts - 4.6f) / 2.0f);
                 pos = cup - tright * Mathf.Lerp(2.6f, 2.0f, k) + tfwd * Mathf.Lerp(2.1f, 1.7f, k) + Vector3.up * Mathf.Lerp(0.0f, 0.15f, k);
                 focus = cup + Vector3.up * Mathf.Lerp(0.6f, 0.2f, down);
@@ -221,7 +236,7 @@ public class BossCutscene : MonoBehaviour
             // 검은 띠, 암전(시작·샷 사이·끝), 색감
             float bar = Mathf.Clamp01(t / 0.6f);
             top.sizeDelta = bottom.sizeDelta = new Vector2(0f, BarHeight * Mathf.SmoothStep(0f, 1f, bar));
-            float black = Mathf.Max(1f - t / 0.6f, Dip(t, T1), Dip(t, T2), Dip(t, T3), Mathf.Clamp01((t - (T4 - 0.5f)) / 0.45f));
+            float black = Mathf.Max(1f - t / 0.6f, Dip(t, T1), Dip(t, T2), Dip(t, TK), Dip(t, T3), Mathf.Clamp01((t - (T4 - 0.5f)) / 0.45f));
             fader.color = new Color(0f, 0f, 0f, Mathf.Clamp01(black));
             if (grade != null) grade.weight = Mathf.Clamp01(t / 0.6f);
             skipT.enabled = t > 1f && t < T4 - 0.5f;
@@ -357,6 +372,31 @@ public class BossCutscene : MonoBehaviour
     private static float S(float t, float a, float b) => Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((t - a) / (b - a)));
     private static float Dip(float t, float cut) => 1f - Mathf.Clamp01(Mathf.Abs(t - cut) / 0.2f);
     private static Vector3 Flat(Vector3 v) { v.y = 0f; return v.sqrMagnitude > 1e-6f ? v.normalized : Vector3.forward; }
+
+    /// <summary>
+    /// 전차 밑바닥(궤도 아랫면 = 전차 원점)을 실제 지형 높이에 맞춤.
+    /// 길찾기 지도(네브 메쉬)는 지형을 대충 본뜬 것이라 실제 땅보다 10~20cm 높거나 낮을 수 있고, 전차는 그 높이를 따라가서
+    /// 궤도가 땅에 묻히거나 떠 보임 → 지형 높이와의 차이만큼 길찾기 높이 보정값을 고침 (길찾기가 꺼져 있으면 위치를 직접)
+    /// </summary>
+    private void SettleOnGround(Transform tank)
+    {
+        if (tank == null) return;
+        Vector3 pos = tank.position;
+        float groundY = float.NaN;
+        foreach (var terrain in Terrain.activeTerrains)
+        {
+            if (terrain == null || terrain.terrainData == null) continue;
+            Vector3 o = terrain.transform.position, size = terrain.terrainData.size;
+            if (pos.x < o.x || pos.z < o.z || pos.x > o.x + size.x || pos.z > o.z + size.z) continue;
+            groundY = terrain.SampleHeight(pos) + o.y;
+            break;
+        }
+        if (float.IsNaN(groundY)) return;
+        float err = Mathf.Clamp(groundY - pos.y, -0.5f, 0.5f);
+        if (Mathf.Abs(err) < 0.004f) return;
+        if (_agent != null && _agent.enabled && _agent.isOnNavMesh) _agent.baseOffset += err;
+        else tank.position = pos + Vector3.up * err;
+    }
 
     private static Vector3 Ground(Vector3 p, float height)
     {

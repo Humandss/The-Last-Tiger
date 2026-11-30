@@ -30,18 +30,43 @@ public class PlayerCrewManager : TankCrewManagerBase
     private ModuleType movingTargetSeat = ModuleType.Commander;
 
     public bool IsPlayerSwapInProgress => movingCrewType != ModuleType.Commander;
-    public float PlayerSwapSecondsRemaining => Mathf.Max(0f, playerSwapEndsAt - Time.time);
+    public float PlayerSwapSecondsRemaining => Mathf.Max(0f, playerSwapEndsAt - CrewNow);
     public bool IsPlayerRepairInProgress => repairingCrewType != ModuleType.Commander;
-    public float PlayerRepairSecondsRemaining => Mathf.Max(0f, playerRepairEndsAt - Time.time);
+    public float PlayerRepairSecondsRemaining => Mathf.Max(0f, playerRepairEndsAt - CrewNow);
     public ModuleType RepairingCrewType => repairingCrewType;
     public ModuleDamageController RepairingModule => repairingModule;
     public bool IsPlayerSuppressionInProgress => suppressingCrewType != ModuleType.Commander;
-    public float PlayerSuppressionSecondsRemaining => Mathf.Max(0f, playerSuppressionEndsAt - Time.time);
+    public float PlayerSuppressionSecondsRemaining => Mathf.Max(0f, playerSuppressionEndsAt - CrewNow);
     public ModuleType SuppressingCrewType => suppressingCrewType;
     public int SuppressionCount => suppressionCount;
     public int MaxSuppression => MaxSuppressionCount;
     public ModuleType MovingCrewType => movingCrewType;
     public ModuleType MovingTargetSeat => movingTargetSeat;
+
+    // ── 승무원 작업 시계 ──
+    // 수리·소화·자리 교대는 게임 속도와 상관없이 실제 시간으로 잼
+    // → 전차 상태 창(Tab)을 열어 게임이 느려져 있어도, 닫혀 있을 때와 똑같은 시간에 끝남.
+    // 일시정지(게임 속도 0) 동안에는 멈춤. 한 프레임이 길게 끊겨도 0.1초까지만 셈
+    private static float crewNow;
+    private static int crewFrame = -1;
+    private static float CrewNow
+    {
+        get
+        {
+            if (Time.frameCount != crewFrame)
+            {
+                crewFrame = Time.frameCount;
+                if (Time.timeScale > 0f) crewNow += Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+            }
+            return crewNow;
+        }
+    }
+
+    private static IEnumerator WaitCrew(float seconds)
+    {
+        float end = CrewNow + seconds;
+        while (CrewNow < end) yield return null;
+    }
 
     private void Awake()
     {
@@ -149,11 +174,19 @@ public class PlayerCrewManager : TankCrewManagerBase
         ModuleType currentSeat = GetAssignedSeatForCrew(sourceCrew);
         if (currentSeat == targetSeat) return false;
 
+        // 그 자리에 살아 있는 승무원이 있으면: 둘 중 하나가 부상일 때만 서로 자리를 맞바꿀 수 있음
+        // (다친 포수를 멀쩡한 장전수와 바꾸는 식). 둘 다 멀쩡하면 바꿀 이유가 없어 막음. 자리 주인이 죽었으면 그냥 들어감
         ModuleType? targetOccupant = GetAssignedCrewForSeat(targetSeat);
         if (targetOccupant.HasValue)
         {
             ModuleDamageController occupantModule = GetCrewModuleByType(targetOccupant.Value);
-            if (!IsDestroyed(occupantModule)) return false;
+            if (!IsDestroyed(occupantModule))
+            {
+                if (IsCrewUnavailableForPlayer(targetOccupant.Value)) return false;   // 수리·소화 중인 사람과는 못 바꿈
+                bool occupantHurt = occupantModule != null && occupantModule.State == ModuleState.Damaged;
+                bool sourceHurt = sourceModule != null && sourceModule.State == ModuleState.Damaged;
+                if (!occupantHurt && !sourceHurt) return false;
+            }
         }
 
         return true;
@@ -290,11 +323,11 @@ public class PlayerCrewManager : TankCrewManagerBase
     private IEnumerator CoFireSuppression(ModuleType crewType)
     {
         suppressingCrewType = crewType;
-        playerSuppressionEndsAt = Time.time + suppressionDuration;
+        playerSuppressionEndsAt = CrewNow + suppressionDuration;
 
         ApplyPlayerAssignments();
 
-        yield return new WaitForSeconds(suppressionDuration);
+        yield return WaitCrew(suppressionDuration);
 
         ModuleDamageController crewModule = GetCrewModuleByType(crewType);
         if (!IsDestroyed(crewModule) && moduleManager != null && moduleManager.IsOnFire)
@@ -325,16 +358,27 @@ public class PlayerCrewManager : TankCrewManagerBase
     {
         movingCrewType = sourceCrew;
         movingTargetSeat = targetSeat;
-        playerSwapEndsAt = Time.time + Mathf.Max(0.1f, swapDelay);
+        playerSwapEndsAt = CrewNow + Mathf.Max(0.1f, swapDelay);
 
+        ModuleType oldSeat = GetAssignedSeatForCrew(sourceCrew);            // 맞바꿀 때 상대가 넘어올 자리
+        ModuleType? occupant = GetAssignedCrewForSeat(targetSeat);
         playerAssignments.Remove(sourceCrew);
         ApplyPlayerAssignments();
 
-        yield return new WaitForSeconds(Mathf.Max(0.1f, swapDelay));
+        yield return WaitCrew(Mathf.Max(0.1f, swapDelay));
 
         ModuleDamageController sourceModule = GetCrewModuleByType(sourceCrew);
         if (sourceModule == null || !IsDestroyed(sourceModule))
+        {
+            // 그 자리에 살아 있던 승무원(부상자)은 옮겨 온 사람의 원래 자리로 (자리가 없던 사람과 바꿨으면 대기)
+            if (occupant.HasValue && occupant.Value != sourceCrew && !IsDestroyed(GetCrewModuleByType(occupant.Value))
+                && GetAssignedSeatForCrew(occupant.Value) == targetSeat)
+            {
+                if (oldSeat != ModuleType.Commander) playerAssignments[occupant.Value] = oldSeat;
+                else playerAssignments.Remove(occupant.Value);
+            }
             playerAssignments[sourceCrew] = targetSeat;
+        }
 
         ResetPlayerSwapState(false);
 
@@ -346,11 +390,11 @@ public class PlayerCrewManager : TankCrewManagerBase
         repairingCrewType = crewType;
         repairingModule = targetModule;
         float duration = Mathf.Max(0.1f, GetRepairDuration(targetModule));
-        playerRepairEndsAt = Time.time + duration;
+        playerRepairEndsAt = CrewNow + duration;
 
         ApplyPlayerAssignments();
 
-        yield return new WaitForSeconds(duration);
+        yield return WaitCrew(duration);
 
         ModuleDamageController crewModule = GetCrewModuleByType(crewType);
         if (!IsDestroyed(crewModule) && targetModule != null)

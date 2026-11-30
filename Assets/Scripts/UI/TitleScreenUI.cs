@@ -24,8 +24,9 @@ public class TitleScreenUI : MonoBehaviour
 
     [Header("문구")]
     [SerializeField] private string gameTitle = "THE LAST TIGER";
-    [SerializeField] private string tagline   = "Panzerkampfwagen VI Tiger Ausf. H1";
-    [SerializeField] private string unitLine  = "GEHEIM · 5. Panzer-Division · s.Pz.Abt. 505";
+    [SerializeField] private string tagline   = "최후의 티거";
+    private const float TaglineLift = 18f;   // 부제를 로고 쪽으로 당겨 올리는 정도 (클수록 가까움)
+    [SerializeField] private string unitLine  = "GEHEIM · 5. Panzer-Division · s.Pz.Abt. 505 · Tiger 300";
 
     [Header("씬 흐름")]
     [Tooltip("출격 시 불러올 씬 (같은 씬 안에 브리핑이 있으면 씬 전환 없이 이어짐)")]
@@ -485,8 +486,9 @@ public class TitleScreenUI : MonoBehaviour
                 sh.effectColor    = new Color(0f, 0f, 0f, 0.6f);
                 sh.effectDistance = new Vector2(3f, -3f);
 
-                LeftText(ui, tagline, 30, RuntimeUIKit.Body, -45f - lr.sizeDelta.y - 15f, 50f);
-                yOff = 55f;   // 로고가 글자 제목보다 커서 아래 요소를 내림
+                // 부제(한국어 제목)는 로고 바로 밑에 붙임 (로고 그림 아래쪽 여백만큼 당겨 올림)
+                LeftText(ui, tagline, 34, RuntimeUIKit.Body, -45f - lr.sizeDelta.y + TaglineLift, 50f);
+                yOff = 27f;   // 로고가 글자 제목보다 커서 아래 요소를 내림 (부제를 로고에 붙인 만큼 메뉴도 당겨 올림)
             }
             else
             {
@@ -509,11 +511,11 @@ public class TitleScreenUI : MonoBehaviour
         var menuBox = NewRect("Menu", ui);
         menuBox.anchorMin = menuBox.anchorMax = menuBox.pivot = new Vector2(0f, 1f);
         menuBox.sizeDelta = new Vector2(420f, 300f);
-        menuBox.anchoredPosition = new Vector2(0f, -280f - yOff);
+        menuBox.anchoredPosition = new Vector2(0f, -264f - yOff);
 
         _menu.Add(RuntimeUIKit.AddMenuButton(menuBox, "출  격",    new Vector2(0f,  110f), OnStart,  38, 420f, 64f, leftAligned: true));
-        _menu.Add(RuntimeUIKit.AddMenuButton(menuBox, "조작 교범", new Vector2(0f,   30f), OnManual, 30, 420f, 58f, leftAligned: true));
-        _menu.Add(RuntimeUIKit.AddMenuButton(menuBox, "게임 종료", new Vector2(0f,  -40f), OnQuit,   30, 420f, 58f, leftAligned: true));
+        _menu.Add(RuntimeUIKit.AddMenuButton(menuBox, "조작 교범", new Vector2(0f,   44f), OnManual, 30, 420f, 58f, leftAligned: true));
+        _menu.Add(RuntimeUIKit.AddMenuButton(menuBox, "게임 종료", new Vector2(0f,  -14f), OnQuit,   30, 420f, 58f, leftAligned: true));
 
         // ── 하단 안내 ──
         var bottom = NewRect("Bottom", root);
