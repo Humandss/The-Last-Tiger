@@ -25,37 +25,21 @@ void ImpactDecal_float(
     float4 penSample = SAMPLE_TEXTURE2D(PenMap.tex, PenMap.samplerstate, UV);
     float4 noPenSample = SAMPLE_TEXTURE2D(NonPenMap.tex, NonPenMap.samplerstate, UV);
     float4 ricSample = SAMPLE_TEXTURE2D(RicochetMap.tex, RicochetMap.samplerstate, UV);
-    
-    // 알파 컷오프 임계값
-    const float ALPHA_CUTOFF = 0.85;
 
-    if (ImpactType < 0.5)         // Penetration
-    {
-        float a          = step(ALPHA_CUTOFF, penSample.a);
-        Albedo           = penSample.rgb;
-        Alpha            = a;
-        Smoothness       = lerp(0.5, 0.1, a);
-        Metallic         = lerp(0.0, 0.7, a);
-        AmbientOcclusion = lerp(1.0, 0.4, a);
-    }
-    else if (ImpactType < 1.5)    // Ricochet
-    {
-        float a          = step(ALPHA_CUTOFF, ricSample.a);
-        Albedo           = ricSample.rgb;
-        Alpha            = a;
-        Smoothness       = lerp(0.5, 0.7, a);
-        Metallic         = lerp(0.0, 0.95, a);
-        AmbientOcclusion = lerp(1.0, 0.85, a);
-    }
-    else                           // NoPenetration
-    {
-        float a          = step(ALPHA_CUTOFF, noPenSample.a);
-        Albedo           = noPenSample.rgb;
-        Alpha            = a;
-        Smoothness       = lerp(0.5, 0.3, a);
-        Metallic         = lerp(0.0, 0.6, a);
-        AmbientOcclusion = lerp(1.0, 0.6, a);
-    }
+    float4 s = ImpactType < 0.5 ? penSample : (ImpactType < 1.5 ? ricSample : noPenSample);
+
+    // 텍스처(Tools/make_impact_decals.py): RGB = 색, A = 덮는 정도(가장자리는 부드럽게 줄어듦)
+    // 예전: 알파를 0.85에서 칼같이 잘라 가장자리가 딱딱하게 끊겼음
+    Albedo = s.rgb;
+    Alpha  = smoothstep(0.03, 0.6, s.a);
+
+    // 밝고 무채색인 곳 = 도료가 벗겨진 맨 쇠 → 금속처럼 반짝임. 어두운 곳(구멍·그을음)은 거칠고 그늘짐
+    float lum  = dot(s.rgb, float3(0.299, 0.587, 0.114));
+    float sat  = max(s.r, max(s.g, s.b)) - min(s.r, min(s.g, s.b));
+    float bare = saturate((lum - 0.3) / 0.25) * saturate(1.0 - sat * 4.0);
+    Metallic         = lerp(0.1, 0.85, bare);
+    Smoothness       = lerp(0.12, 0.62, bare);
+    AmbientOcclusion = lerp(0.5, 1.0, saturate(lum * 2.5));
 }
 
 #endif // IMPACT_DECAL_INCLUDED

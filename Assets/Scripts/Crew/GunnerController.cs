@@ -78,7 +78,7 @@ public class GunnerController : TankGunner, ITankGunner
             if (Input.GetMouseButtonDown(2))
             {
                 Ray ray = commanderCam.ScreenPointToRay(Input.mousePosition);
-                if (Physics.Raycast(ray, out RaycastHit hit, maxAimDistance, aimMask, QueryTriggerInteraction.Ignore))
+                if (RaycastPastOwnTank(ray, out RaycastHit hit))
                 {
                     targetPoint = hit.point;
 
@@ -109,7 +109,7 @@ public class GunnerController : TankGunner, ITankGunner
         }
 
         if (IsGunnerDead())
-        { 
+        {
             isAiming = false;
             isAligning = false;
             StopTracking();
@@ -136,7 +136,7 @@ public class GunnerController : TankGunner, ITankGunner
         {
             AimAtWorldPoint(aimPoint);
             ApplyFcsToWorldPoint();
-      
+
         }
 
         DriveGunPitchToTarget();
@@ -199,6 +199,25 @@ public class GunnerController : TankGunner, ITankGunner
             SetRange(rangeMeters + dir * rangeStep);
             _rangeRepeatTimer = repeatRate;
         }
+    }
+
+
+    /// <summary>
+    /// 목표 지정 광선: 내 전차의 충돌체(큐폴라·포탑 등)는 건너뜀.
+    /// 해치 안에서는 카메라가 큐폴라 안에 있어서, 그냥 쏘면 내 큐폴라에 먼저 맞아 아무것도 지정되지 않았음
+    /// </summary>
+    private bool RaycastPastOwnTank(Ray ray, out RaycastHit best)
+    {
+        best = default;
+        Transform own = hull != null ? hull.root : transform.root;
+        var hits = Physics.RaycastAll(ray, maxAimDistance, aimMask, QueryTriggerInteraction.Ignore);
+        float bestD = float.MaxValue;
+        foreach (var h in hits)
+        {
+            if (h.collider == null || h.collider.transform.IsChildOf(own)) continue;
+            if (h.distance < bestD) { bestD = h.distance; best = h; }
+        }
+        return bestD < float.MaxValue;
     }
 
     public void Aim()
@@ -289,6 +308,7 @@ public class GunnerController : TankGunner, ITankGunner
 
         float clamped = Mathf.Clamp(meters, 5f, maxAimDistance);
         if (Mathf.Abs(clamped - rangeMeters) < 0.01f) return;
+        if (Time.timeSinceLevelLoad > 1f) PlayerTankFoley.RangeClick();   // 조준경 거리 드럼 "딸깍"
 
         float prevRange = rangeMeters;
         rangeMeters = clamped;
@@ -561,6 +581,8 @@ public class GunnerController : TankGunner, ITankGunner
     // HUD용 (방위창 표적 표시, 포탑 시계)
     public Transform HullTransform => hull;
     public Transform TurretTransform => turretYaw;
+    /// <summary>포의 상하 축 (포미·조준경 등 실내 모형이 여기에 붙어 포와 함께 움직임)</summary>
+    public Transform GunPitchTransform => gunPitch;
     public Transform DesignatedTarget => trackingTarget != null ? trackingTarget : designatedTarget;
     public float MaxRangeMeters => maxAimDistance;
     public float MinRangeMeters => 5f;

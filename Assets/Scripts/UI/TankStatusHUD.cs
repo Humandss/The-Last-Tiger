@@ -163,7 +163,7 @@ public class TankStatusHUD : MonoBehaviour
                                  new Vector2(0.5f, 0.5f), Vector2.zero, crew ? new Vector2(13f, 13f) : new Vector2(10f, 10f));
             var d = new Dot { m = m, col = m.GetComponent<Collider>(), img = img, crew = crew };
             _dots.Add(d);
-            System.Action<ModuleDamageController, ModuleState, ModuleState> h = (who, prev, next) => OnModuleChanged(d, next);
+            System.Action<ModuleDamageController, ModuleState, ModuleState> h = (who, prev, next) => OnModuleChanged(d, prev, next);
             m.OnStateChanged += h;
             _unsub.Add(() => { if (m != null) m.OnStateChanged -= h; });
         }
@@ -213,10 +213,11 @@ public class TankStatusHUD : MonoBehaviour
         if (fire) _fireText.color = new Color(DeadDot.r, DeadDot.g, DeadDot.b, 0.55f + 0.45f * Mathf.Sin(now * 8f));
     }
 
-    private void OnModuleChanged(Dot d, ModuleState next)
+    private void OnModuleChanged(Dot d, ModuleState prev, ModuleState next)
     {
         d.flashT = Time.unscaledTime;
-        if (next == ModuleState.Healthy) return;
+        bool repaired = next < prev;   // 수리로 나아짐 (파괴 → 손상, 손상 → 정상)
+        if (next == ModuleState.Healthy && !repaired) return;
         // 새 줄을 맨 위에, 나머지는 한 칸씩 아래로
         for (int i = _eventLines.Count - 1; i > 0; i--)
         {
@@ -224,8 +225,8 @@ public class TankStatusHUD : MonoBehaviour
             _eventLines[i].color = _eventLines[i - 1].color;
             _eventTimes[i] = _eventTimes[i - 1];
         }
-        _eventLines[0].text = $"{ModuleKo(d.m)} {StateWord(d.m, next)}";
-        _eventLines[0].color = next == ModuleState.Destroyed ? DeadDot : DamagedDot;
+        _eventLines[0].text = repaired ? $"{ModuleKo(d.m)} 수리" : $"{ModuleKo(d.m)} {StateWord(d.m, next)}";
+        _eventLines[0].color = repaired ? new Color(0.55f, 0.9f, 0.55f, 1f) : next == ModuleState.Destroyed ? DeadDot : DamagedDot;
         _eventTimes[0] = Time.unscaledTime;
     }
 

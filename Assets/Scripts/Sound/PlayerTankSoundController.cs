@@ -153,6 +153,59 @@ public class PlayerTankSoundController : SoundController
     private float _hitReportLastTime = -999f;
 
     public void PlayReload() => PlayEffectSounds(reloadClips, reloadVolume);
+
+    // ── 장전 소리: 장전 시간에 맞춰 고름 (Squad 44 팩: 3·4·5·7·9·10·12초, Resources/Sound/Reload) ──
+    // 장전 시간 안에 들어가는 가장 긴 소리를 고르고, 소리가 끝나는 순간이 장전이 끝나는(폐쇄기가 닫히는) 순간이 되게
+    // 남은 장전 시간이 소리 길이와 같아질 때 재생. 장전 중에 장전수가 다쳐 느려지면 그만큼 늦게 시작함.
+    // 장전 시간이 가장 긴 소리(12초)보다 길면(다친 장전수, 최대 20초) 12초 소리를 마지막 12초에.
+    private AudioClip[] _reloadSet;
+    private AudioSource _reloadSrc;
+    private Coroutine _reloadCo;
+
+    public void PlayReloadTimed(System.Func<float> remainingSeconds, float totalSeconds)
+    {
+        StopReload();
+        if (_reloadSet == null)
+        {
+            _reloadSet = Resources.LoadAll<AudioClip>("Sound/Reload");
+            System.Array.Sort(_reloadSet, (a, b) => a.length.CompareTo(b.length));
+        }
+        if (_reloadSet.Length == 0 || remainingSeconds == null) { PlayReload(); return; }
+        AudioClip pick = _reloadSet[0];
+        foreach (var c in _reloadSet) if (c.length <= totalSeconds + 0.3f) pick = c;
+        if (_reloadSrc == null)
+        {
+            _reloadSrc = gameObject.AddComponent<AudioSource>();
+            _reloadSrc.playOnAwake = false;
+            if (normalSource != null)
+            {
+                _reloadSrc.outputAudioMixerGroup = normalSource.outputAudioMixerGroup;
+                _reloadSrc.spatialBlend = normalSource.spatialBlend;
+                _reloadSrc.rolloffMode = normalSource.rolloffMode;
+                _reloadSrc.minDistance = normalSource.minDistance;
+                _reloadSrc.maxDistance = normalSource.maxDistance;
+            }
+        }
+        _reloadCo = StartCoroutine(CoReloadSound(pick, remainingSeconds));
+    }
+
+    public void StopReload()
+    {
+        if (_reloadCo != null) { StopCoroutine(_reloadCo); _reloadCo = null; }
+        if (_reloadSrc != null) _reloadSrc.Stop();
+    }
+
+    private System.Collections.IEnumerator CoReloadSound(AudioClip clip, System.Func<float> remaining)
+    {
+        while (remaining() > clip.length) yield return null;
+        _reloadSrc.clip = clip;
+        _reloadSrc.volume = reloadVolume;
+        // 남은 시간이 소리보다 짧으면(장전 도중 빨라짐 등) 앞부분을 건너뛰어 끝을 맞춤
+        float skip = Mathf.Clamp(clip.length - remaining(), 0f, clip.length - 0.05f);
+        _reloadSrc.time = skip;
+        _reloadSrc.Play();
+        _reloadCo = null;
+    }
     public void PlayFireCrewVoice() => PlayCrewVoicesWithRadio(fireCrewClip, 1f, CrewSubtitleCue.Fire);
     public void PlayReloadCrewVoice() => PlayCrewVoicesWithRadio(reloadCrewClip, 1f, CrewSubtitleCue.Reload);
     public void PlayTargetDown() => PlayCrewVoicesWithRadio(targetDownCrewClip, 1f, CrewSubtitleCue.TargetTankDown);
@@ -177,6 +230,12 @@ public class PlayerTankSoundController : SoundController
 
     // 플레이어 사운드는 딜레이 없이 즉시 재생
     protected override bool UseSpeedOfSound => false;
+
+    // 해치 안에 있으면 주포·포탑 소리도 전차 안에서 듣는 소리로 (Squad 44 INT 녹음)
+    protected override AudioClip[] CurrentGunFireClips =>
+        CommanderHatch.Inside01 > 0.5f && InteriorAudio.Fire88 != null ? InteriorAudio.Fire88 : base.CurrentGunFireClips;
+    protected override AudioClip CurrentTurretClip =>
+        CommanderHatch.Inside01 > 0.5f && InteriorAudio.TurretLoop != null ? InteriorAudio.TurretLoop : base.CurrentTurretClip;
 
     private bool _crewSilenced = false;
 
@@ -294,7 +353,7 @@ public class PlayerTankSoundController : SoundController
         float startDelay = 0f;
         if (engineStartClip != null && engineOneShotSource != null)
         {
-            engineOneShotSource.PlayOneShot(engineStartClip);
+            engineOneShotSource.PlayOneShot(InteriorAudio.Pick(engineStartClip));   // 해치 안이면 안에서 듣는 시동음
             startDelay = engineStartClip.length;
         }
         else if (debugEngineState)
@@ -315,7 +374,7 @@ public class PlayerTankSoundController : SoundController
                 var shell = col.GetComponent<BallisticManager>();
                 if (shell != null && shell.isPlayerShell) continue;
 
-                PlayEffectSounds(flyByClips, flyByVolume);
+                PlayFlyBy();
                 cooldownTimer = flyByCooldown;
                 break;
             }
@@ -786,7 +845,7 @@ public class PlayerTankSoundController : SoundController
             engineDestroyed = true;
             StopAllEngineSounds();
             if (engineFailureClip != null && engineOneShotSource != null)
-                engineOneShotSource.PlayOneShot(engineFailureClip);
+                engineOneShotSource.PlayOneShot(InteriorAudio.Pick(engineFailureClip));
         }
         else if (prev == ModuleState.Destroyed)
         {
@@ -807,17 +866,53 @@ public class PlayerTankSoundController : SoundController
         if (engineOneShotSource != null) engineOneShotSource.Stop();
     }
 
+    // 스치는 포탄 소리 전용 채널 (이름 끝 _Ext → 해치 안에서는 InteriorAudio가 먹먹하게)
+    private AudioSource _flyBySrc;
+    private void PlayFlyBy()
+    {
+        if (flyByClips == null || flyByClips.Length == 0) return;
+        if (_flyBySrc == null)
+        {
+            var go = new GameObject("Audio_FlyBy_Ext");
+            go.transform.SetParent(transform, false);
+            _flyBySrc = go.AddComponent<AudioSource>();
+            _flyBySrc.playOnAwake = false;
+            if (normalSource != null) { _flyBySrc.spatialBlend = normalSource.spatialBlend; _flyBySrc.outputAudioMixerGroup = normalSource.outputAudioMixerGroup; }
+        }
+        _flyBySrc.PlayOneShot(flyByClips[UnityEngine.Random.Range(0, flyByClips.Length)], flyByVolume);
+    }
+
     private void RestartEngine()
     {
         StopAllEngineSounds();
 
         float startDelay = 0f;
+        // 수리한 엔진은 한 번에 안 걸림: 시동 모터가 헛도는 소리 → 그다음 시동
+        var ignitionFail = Resources.Load<AudioClip>("Sound/Interior/Armour_Ignition_failure_EXT_01");
+        if (ignitionFail != null && engineOneShotSource != null)
+        {
+            var c = InteriorAudio.Pick(ignitionFail);
+            engineOneShotSource.PlayOneShot(c);
+            startDelay += c.length + 0.4f;
+        }
+        if (engineStartClip != null && engineOneShotSource != null && startDelay > 0f)
+        {
+            StartCoroutine(PlayStartAfter(startDelay));
+            StartCoroutine(ArmEngineLoopAfterStart(startDelay + engineStartClip.length));
+            return;
+        }
         if (engineStartClip != null && engineOneShotSource != null)
         {
-            engineOneShotSource.PlayOneShot(engineStartClip);
+            engineOneShotSource.PlayOneShot(InteriorAudio.Pick(engineStartClip));   // 해치 안이면 안에서 듣는 시동음
             startDelay = engineStartClip.length;
         }
         StartCoroutine(ArmEngineLoopAfterStart(startDelay));
+    }
+
+    private IEnumerator PlayStartAfter(float delay)
+    {
+        yield return new WaitForSeconds(delay);
+        if (engineOneShotSource != null && !engineDestroyed) engineOneShotSource.PlayOneShot(InteriorAudio.Pick(engineStartClip));
     }
 
     private IEnumerator PlayStartupSequence()

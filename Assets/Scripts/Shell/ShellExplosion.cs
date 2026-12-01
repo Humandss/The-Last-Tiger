@@ -47,7 +47,9 @@ public class ShellExplosion
 
          // 튜닝 파라미터(필요하면 조절)
         float startEpsilon = 0.06f,      // 레이 시작점을 살짝 밀어내는 값(미터)
-        float minDamageFactor = 0.1f     // 아주 먼거리에도 최소 이 비율만큼은(원치 않으면 0)
+        float minDamageFactor = 0.1f,    // 아주 먼거리에도 최소 이 비율만큼은(원치 않으면 0)
+        Vector3 forward = default,       // 파편이 쏠리는 방향 (철갑유탄이 안에서 터질 때 = 탄 진행 방향). 없으면 사방
+        float coneDeg = 180f             // 쏠림 원뿔의 반각 (180 = 사방)
         )
     {
         float radius = ComputeRadiusFromTntGrams(tntGrams, radiusAt1Kg);
@@ -63,10 +65,16 @@ public class ShellExplosion
         int rayBlocked = 0;     // 장갑에 막혀 끝난 레이 수
         int rayMiss = 0;        // 아무것도 안 맞은 레이 수
 
+        // 안에서 터진 파편이 전차 겉면 메시 안쪽 면에도 막히게 (기본 설정은 메시 뒷면을 못 맞혀 그대로 빠져나갔음)
+        bool prevBack = Physics.queriesHitBackfaces;
+        Physics.queriesHitBackfaces = true;
+
         // 레이 방향 샘플링: "균등 분포"로 (랜덤보다 hits=0 같은 운빨 줄어듦)
         for (int i = 0; i < rays; i++)
         {
-            Vector3 dir = FibonacciSphereDirection(i, rays);
+            Vector3 dir = coneDeg < 179f && forward.sqrMagnitude > 1e-6f
+                ? FibonacciConeDirection(i, rays, forward.normalized, coneDeg)
+                : FibonacciSphereDirection(i, rays);
             Vector3 start = origin + dir * Mathf.Max(0f, startEpsilon);
 
             // occluder + damage 둘 다 맞춰보고, 정렬해서 "가장 먼저 만난 유효 대상" 처리
@@ -108,8 +116,10 @@ public class ShellExplosion
                         if (minDamageFactor > 0f)
                             dmg = Mathf.Max(dmg, baseDamageAtCenter * minDamageFactor * 0.01f);
 
+                        // 여러 조각이 같은 대상을 맞히면 더함 (예전엔 가장 센 한 조각만 셈 → 안쪽에서 터져도 잘 안 아팠음).
+                        // 너무 커지지 않게 중심 피해의 1.6배까지
                         if (best.TryGetValue(d, out float prev))
-                            best[d] = Mathf.Max(prev, dmg);
+                            best[d] = Mathf.Min(baseDamageAtCenter * 1.6f, prev + dmg);
                         else
                             best.Add(d, dmg);
 
@@ -149,11 +159,25 @@ public class ShellExplosion
             }
         }
 
-        // 최종 피해 적용 (1 대상 1회, 최대값)
+        Physics.queriesHitBackfaces = prevBack;
+
+        // 최종 피해 적용 (1 대상 1회, 맞은 조각 합계)
         foreach (var kv in best)
             kv.Key.TakeDamage(kv.Value, DamageType.Fragment);
 
         Debug.Log($"[EXPLOSION-RAYS] tnt={tntGrams:0.#}g radius={radius:0.00}m rays={rays} blocked={rayBlocked} rayHits={rayHits} uniqueTargets={best.Count}");
+    }
+
+    /// <summary>원뿔(반각 coneDeg) 안에 고르게 퍼진 방향 — 철갑유탄이 날아가던 관성으로 파편이 앞쪽으로 쏠림</summary>
+    private static Vector3 FibonacciConeDirection(int i, int n, Vector3 axis, float coneDeg)
+    {
+        float t = (i + 0.5f) / Mathf.Max(1, n);
+        float cosMax = Mathf.Cos(coneDeg * Mathf.Deg2Rad);
+        float c = 1f - t * (1f - cosMax);
+        float s = Mathf.Sqrt(Mathf.Max(0f, 1f - c * c));
+        float phi = Mathf.PI * (3f - Mathf.Sqrt(5f)) * i;
+        Vector3 u = Vector3.Cross(axis, Mathf.Abs(axis.y) < 0.9f ? Vector3.up : Vector3.right).normalized, w = Vector3.Cross(axis, u);
+        return (axis * c + (u * Mathf.Cos(phi) + w * Mathf.Sin(phi)) * s).normalized;
     }
 
     private static Vector3 FibonacciSphereDirection(int i, int n)

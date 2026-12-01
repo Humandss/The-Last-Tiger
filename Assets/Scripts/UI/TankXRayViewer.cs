@@ -359,6 +359,14 @@ public class TankXRayViewer : MonoBehaviour, IPointerDownHandler, IPointerUpHand
 
         float cal = caliberMm / 1000f;
         float dia = cal * 1.3f, len = cal * 10.5f;
+        // IS-2의 122mm는 분리 장전: 탄두(BR-471, 지름 = 구경, 길이 약 0.49m)와 장약 탄피(지름 약 1.27×구경, 길이 0.785m)를 따로 실음
+        //  → 한 칸씩 번갈아 탄두·장약을 채움. 길이는 긴 장약 기준
+        bool separate = caliberMm >= 110f;
+        var projPf = separate ? Resources.Load<GameObject>("XRay/Projectile122") : null;
+        var chargePf = separate ? Resources.Load<GameObject>("XRay/Charge122") : null;
+        if (projPf == null || chargePf == null) separate = false;
+        float pDia = cal, pLen = cal * 4.0f, cDia = cal * 1.27f, cLen = cal * 6.45f;
+        if (separate) { dia = cDia; len = cLen; }
         // 눕히는 방향: x·z 중 긴 쪽. 그 길이가 모자라고 높이가 충분하면 세움
         int axis = box.z >= box.x ? 2 : 0;
         if (Mathf.Max(box.x, box.z) < len * 0.8f && box.y >= len * 0.8f) axis = 1;
@@ -373,10 +381,13 @@ public class TankXRayViewer : MonoBehaviour, IPointerDownHandler, IPointerUpHand
             {
                 float u = (a - (cols - 1) * 0.5f) * pitch, v = (b - (rows - 1) * 0.5f) * pitch;
                 Vector3 p = axis == 0 ? new Vector3(0f, v, u) : axis == 1 ? new Vector3(u, 0f, v) : new Vector3(u, v, 0f);
-                var r = Instantiate(roundPf, root);
+                bool proj = separate && a % 2 == 0;
+                var r = Instantiate(!separate ? roundPf : proj ? projPf : chargePf, root);
                 r.transform.localPosition = p;
                 r.transform.localRotation = rot;
-                r.transform.localScale = new Vector3(dia, dia, len);
+                float k = len / (separate ? cLen : len);   // 선반 길이에 맞춰 줄였으면 같은 비율로
+                r.transform.localScale = !separate ? new Vector3(dia, dia, len)
+                                       : proj ? new Vector3(pDia, pDia, pLen * k) : new Vector3(cDia, cDia, cLen * k);
             }
         foreach (var c in root.GetComponentsInChildren<Collider>()) Destroy(c);
         return root.gameObject;

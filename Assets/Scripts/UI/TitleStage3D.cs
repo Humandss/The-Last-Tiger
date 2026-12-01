@@ -25,7 +25,6 @@ public class TitleStage3D : MonoBehaviour
     private Transform     _commander;
     private Transform     _hatchHinge;          // 큐폴라 해치 뚜껑 경첩
     private bool          _departing;           // 출격 연출 중 (평소 움직임 정지)
-    private static readonly Quaternion HatchOpen = Quaternion.Euler(-105f, 0f, 0f);
     private MaterialPropertyBlock _grassBlock;
     private readonly List<Material> _ownedMats = new List<Material>();
     private Quaternion    _commanderBaseRot;
@@ -97,6 +96,9 @@ public class TitleStage3D : MonoBehaviour
         if (_groundHazeMat != null) SafeDestroy(_groundHazeMat);
         if (_groundHazeTex != null) SafeDestroy(_groundHazeTex);
     }
+
+    /// <summary>카메라·포탑·전차장 움직임을 처음부터 다시 (도입부가 끝나고 타이틀이 밝아질 때)</summary>
+    public void RestartClock() => _t0 = Time.unscaledTime;
 
     private void Update()
     {
@@ -321,29 +323,16 @@ public class TitleStage3D : MonoBehaviour
     {
         if (_tank == null || _commander == null) return;
 
+        // 티거 후기형 큐폴라: 뚜껑을 들어 올려 옆(뒤쪽)으로 돌려 놓음 (CupolaHatchLid). 평소엔 열린 채
         Transform parent = _turret != null ? _turret : _tank;
-        var hinge = new GameObject("HatchHinge").transform;
-        hinge.SetParent(parent, false);
-        Vector3 hingeTank = new Vector3(_cfg.commanderHipLocal.x, 2.76f, _cfg.commanderHipLocal.z - 0.34f);   // 큐폴라 위에 붙게 (2.84 → 2.76)
-        hinge.position = _tank.TransformPoint(hingeTank);
-        hinge.rotation = _tank.rotation;
-        hinge.localRotation = hinge.localRotation * HatchOpen;
-
-        var lid = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-        lid.name = "HatchLid";
-        SafeDestroy(lid.GetComponent<Collider>());
-        lid.transform.SetParent(hinge, false);
-        lid.transform.localPosition = new Vector3(0f, 0f, 0.32f);
-        lid.transform.localScale    = new Vector3(0.62f, 0.025f, 0.62f);
-        var tankRenderer = (_turret != null ? _turret : _tank).GetComponentInChildren<MeshRenderer>();
-        if (tankRenderer != null) lid.GetComponent<MeshRenderer>().sharedMaterial = tankRenderer.sharedMaterial;
-
-        _hatchHinge = hinge;
-        _hatchClosedLocal = hinge.localRotation * Quaternion.Inverse(HatchOpen);
-        _hatchOpenLocal   = hinge.localRotation;
+        Vector3 rim = _tank.TransformPoint(new Vector3(_cfg.commanderHipLocal.x, 2.76f, _cfg.commanderHipLocal.z));
+        var tankRenderer = parent.GetComponentInChildren<MeshRenderer>();
+        _hatch = CupolaHatchLid.Build(parent, rim, 0.31f, parent.forward, tankRenderer != null ? tankRenderer.sharedMaterial : null, "HatchHinge");
+        _hatch.Open01 = 1f;
+        _hatchHinge = _hatch.transform;
     }
 
-    private Quaternion _hatchOpenLocal, _hatchClosedLocal;
+    private CupolaHatchLid _hatch;
 
     // ── 출격 연출 ────────────────────────────────────────
     /// <summary>
@@ -378,7 +367,7 @@ public class TitleStage3D : MonoBehaviour
             hipsLocal0 = cmdParent.InverseTransformPoint(_cmdHips.position);
             if (_hatchHinge != null)
             {
-                Vector3 toHatch = _hatchHinge.TransformPoint(new Vector3(0f, 0f, 0.55f)) - _cmdHips.position;
+                Vector3 toHatch = _hatch.HandleWorld - _cmdHips.position;
                 toHatch.y = 0f;
                 float a = Vector3.SignedAngle(Vector3.ProjectOnPlane(_commander.forward, Vector3.up), toHatch, Vector3.up);
                 turnDeg = Mathf.DeltaAngle(0f, a - 45f);
@@ -417,7 +406,7 @@ public class TitleStage3D : MonoBehaviour
                 float close  = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((u - 0.45f) / 0.40f));
                 float settle = Mathf.Clamp01((u - 0.85f) / 0.10f);
                 float bounce = settle > 0f && settle < 1f ? Mathf.Sin(settle * Mathf.PI) * 0.05f : 0f;
-                _hatchHinge.localRotation = Quaternion.SlerpUnclamped(_hatchOpenLocal, _hatchClosedLocal, close - bounce);
+                _hatch.Open01 = 1f - close + bounce;   // 끌어당겨 돌려 덮고 → 내려앉으며 살짝 튕김
             }
 
             // ── 전차장: 8%~40% 몸을 해치 쪽으로 돌림, 45%~88% 해치 안으로 (처음엔 천천히)
@@ -447,7 +436,7 @@ public class TitleStage3D : MonoBehaviour
                 PoseArm(_armL, targetL, DefaultPole(r, _armL.side));
 
                 // 오른손: 0~20% 눈 → 가슴, 25~45% (몸을 돌린 뒤) 앞쪽의 뚜껑 가장자리로 뻗기, 이후 붙잡고 따라감
-                Vector3 handle = _hatchHinge != null ? _hatchHinge.TransformPoint(new Vector3(0f, 0f, 0.55f)) : chestR + r.up * 0.6f;
+                Vector3 handle = _hatch != null ? _hatch.HandleWorld : chestR + r.up * 0.6f;
                 Vector3 targetR = Vector3.Lerp(r.TransformPoint(gripR0), chestR, lowerK);
                 float reachK = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((u - 0.25f) / 0.20f));
                 targetR = Vector3.Lerp(targetR, handle, reachK);
@@ -457,7 +446,7 @@ public class TitleStage3D : MonoBehaviour
             yield return null;
         }
         if (_commander != null) _commander.gameObject.SetActive(false);   // 완전히 내려감
-        if (_hatchHinge != null) _hatchHinge.localRotation = _hatchClosedLocal;
+        if (_hatch != null) _hatch.Open01 = 0f;
     }
 
     // ── 풀 / 나무 ────────────────────────────────────────
@@ -675,6 +664,7 @@ public class TitleStage3D : MonoBehaviour
                     mats[i] = ToUrp(mats[i]);
             r.sharedMaterials = mats;
         }
+        CommanderOutfit.Apply(go);   // 티거 300호 전차장 차림 (가죽 재킷·정모·헤드셋·훈장)
 
         var hips = FindExact(root, "Bone");
         if (hips == null) { SafeDestroy(go); return; }

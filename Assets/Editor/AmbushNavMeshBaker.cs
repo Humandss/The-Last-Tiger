@@ -77,6 +77,19 @@ public static class AmbushNavMeshBaker
             }
         }
 
+        // 철로(자갈 둑·레일)는 길찾기 지도에서 뺌: 넣으면 둑 위 높이(약 0.35~0.6m)가 주변으로 번져 전차가 철길을 건널 때 붕 떠 보였음.
+        // 건널목 판자·경사로는 남겨 둠 → 건널목에서는 경사로를 타고 부드럽게 넘어감. (굽는 동안만 붙였다 뗌)
+        var railMods = new List<NavMeshModifier>();
+        var railway = GameObject.Find("Railway");
+        if (railway != null)
+            foreach (Transform c in railway.transform)
+                if (c.name.StartsWith("Rail") && c.GetComponent<NavMeshModifier>() == null)
+                {
+                    var mod = c.gameObject.AddComponent<NavMeshModifier>();
+                    mod.ignoreFromBuild = true;
+                    railMods.Add(mod);
+                }
+
         int baked = 0;
         try
         {
@@ -84,6 +97,8 @@ public static class AmbushNavMeshBaker
             for (int i = 0; i < surfaces.Length; i++)
             {
                 var surf = surfaces[i];
+                // 정밀 높이: 적 전차는 길찾기 지도 높이를 그대로 따라가므로(물리 없이), 거친 다각형 높이 대신 실제 땅 높이를 쓰게
+                if (!surf.buildHeightMesh) { Undo.RecordObject(surf, "Build Height Mesh"); surf.buildHeightMesh = true; }
                 EditorUtility.DisplayProgressBar("네브 메쉬 굽는 중", surf.name, (float)i / surfaces.Length);
                 string path = surf.navMeshData != null ? AssetDatabase.GetAssetPath(surf.navMeshData) : "";
                 if (!string.IsNullOrEmpty(path))
@@ -127,12 +142,13 @@ public static class AmbushNavMeshBaker
         {
             EditorUtility.ClearProgressBar();
             if (treeBlocks != null) Object.DestroyImmediate(treeBlocks);
+            foreach (var mod in railMods) if (mod != null) Object.DestroyImmediate(mod);
             // ④ 전차 복구
             foreach (var go in hidden) if (go != null) go.SetActive(true);
         }
         AssetDatabase.SaveAssets();
         EditorSceneManager.MarkAllScenesDirty();
-        Debug.Log($"[NavMeshBaker] 숲 {(forest != null ? forest.transform.childCount / 2 + "그루" : "없음")}, 네브 메쉬 {baked}개를 전차 {hidden.Count}대를 뺀 채로 다시 구웠습니다 (지형 나무 {terrainTrees}그루 반영, 풀·덤불 {skippedLow}개는 제외). 씬을 꼭 저장하세요 (Ctrl+S).");
+        Debug.Log($"[NavMeshBaker] 숲 {(forest != null ? forest.transform.childCount / 2 + "그루" : "없음")}, 네브 메쉬 {baked}개를 전차 {hidden.Count}대를 뺀 채로 다시 구웠습니다 (지형 나무 {terrainTrees}그루 반영, 풀·덤불 {skippedLow}개는 제외, 철로 {railMods.Count}구간은 제외·정밀 높이 켬). 씬을 꼭 저장하세요 (Ctrl+S).");
     }
 
     private const string RoadWaypointPrefix = "Waypoint_Road_";

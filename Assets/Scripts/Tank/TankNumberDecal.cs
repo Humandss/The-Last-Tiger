@@ -137,6 +137,7 @@ public class TankNumberDecal : MonoBehaviour
                     go.GetComponent<MeshFilter>().sharedMesh = mesh;
                     var mr = go.GetComponent<MeshRenderer>();
                     mr.sharedMaterial = trackMat;
+                    SpareTrackArmor.Register(go.transform, mesh);   // 포탑 옆 예비 궤도 = 덧댄 장갑
                 }
         }
 

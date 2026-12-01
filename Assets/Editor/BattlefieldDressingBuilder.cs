@@ -10,19 +10,21 @@ using UnityEngine.AI;
 /// Tools ▸ Map ▸ Build Battlefield Dressing
 /// 평지 위주인 전장(SampleScene)에 "장소"를 만들어 줌. 씬에 실제 오브젝트로 놓이므로 저장 후 에디터에서 옮기거나 지울 수 있음.
 ///  ① 마을: 길 양옆 14채. 멀쩡한 통나무집(박공지붕·하얀 창틀), 반쯤 탄 집, 굴뚝만 남은 집터가 섞임. 마당 울타리·장작·창고·텃밭·나무, 두레박 우물, 건초더미, 흙길
-///     → 증원 부대가 오는 길목(북동쪽 약 700m)에 놓여 엄폐물이 됨. 굴뚝·페치카는 길찾기에서 피해 가게(NavMeshObstacle)
+///     → 전투 부채꼴 바깥 왼쪽(서쪽 약 750m)에 놓여 사선을 가리지 않음. 굴뚝·페치카는 길찾기에서 피해 가게(NavMeshObstacle)
 ///  ③ 우리 방어선: 대전차 장애물 2줄·철조망·모래주머니 진지·엄폐호·보급품·표지판·무덤 / ④ 전신주 줄 / ⑤ 4군 퇴각로의 버려진 독일군 차량 / ⑥ 폭파된 철길과 화차 / ⑦ 추락한 Il-2·볏단 / ⑧ 지평선 연기·먼 포성 (모델은 Tools/make_village_models.py)
 ///  ② 전장의 흔적: 우리 방어선 앞(북쪽 150~500m)에 앞서 격파된 소련군 차량·대전차포·T-34 잔해와 포탄 구덩이
 /// 다시 누르면 이전 것을 지우고 새로 만듦(같은 배치). 재질은 Assets/Map/Materials에 URP Lit로 만들어 둠.
 /// </summary>
-public static class BattlefieldDressingBuilder
+public static partial class BattlefieldDressingBuilder
 {
     private const string RootName = "BattlefieldDressing";
     private const string MatDir = "Assets/Map/Materials";
 
     // 배치 기준 (월드 좌표, x·z). 플레이어 (0,0), 증원 출현 (474,1168), 첫 T-34-76 종대 (-370~-316, 520)
-    private static readonly Vector2 VillageCenter = new Vector2(268f, 660f);   // 플레이어(0,0)↔증원·IS-2 출현(474,1168) 직선 위
-    private const float VillageStreetYaw = 22.1f;   // 마을 길 = 그 직선 방향 → 길이 시야·진격로가 됨 (IS-2 컷씬 쌍안경 시야를 집이 가리지 않게)
+    // 마을은 첫 T-34-76 종대가 등진 숲(z≈520) 뒤, 철길(z=935) 앞 빈터에 둠 — 적 전차보다 멀리 있어 사선을 가리지 않음.
+    // 예전: (268,660) = 플레이어↔증원 출현 직선 위라 집들이 사선을 가렸음 → (-640,400) 서쪽 바깥으로 뺐다가, 숲 뒤로 다시 옮김
+    private static readonly Vector2 VillageCenter = new Vector2(-260f, 730f);
+    private const float VillageStreetYaw = 90f;   // 마을 길 = 동서 방향 (철길·종대 길과 나란히, 숲과 철길 사이 빈터에 맞춤)
 
     [MenuItem("Tools/Map/Build Battlefield Dressing")]
     public static void Build()
@@ -42,6 +44,11 @@ public static class BattlefieldDressingBuilder
         BuildRailway(root, mats, rng);
         BuildFields(root, mats, rng);
         BuildAtmosphere(root, mats);
+        // 2부 (BattlefieldDressingBuilder.Nature.cs): 자연·시골 길·전장 흔적·하늘
+        BuildNature(root, mats, rng);
+        BuildRural(root, mats, rng);
+        BuildBattleScars(root, mats, rng);
+        BuildSky(root, mats);
 
         EditorSceneManager.MarkSceneDirty(root.gameObject.scene);
         Selection.activeGameObject = root.gameObject;
@@ -437,7 +444,7 @@ public static class BattlefieldDressingBuilder
     {
         var poles = Child(root, "TelegraphLines");
         // 방어선에서 마을로 가는 길을 따라
-        Vector3 a = new Vector3(14f, 0f, 170f), b = new Vector3(VillageCenter.x - 60f, 0f, VillageCenter.y - 150f);
+        Vector3 a = new Vector3(14f, 0f, 170f), b = new Vector3(VillageCenter.x + 200f, 0f, VillageCenter.y);   // 마을 동쪽 끝 (숲을 피해 감)
         Vector3 dir = (b - a).normalized; float len = Vector3.Distance(a, b);
         Quaternion face = Quaternion.LookRotation(Vector3.Cross(Vector3.up, dir));
         for (float t = 0f; t <= len; t += 46f)
@@ -661,6 +668,7 @@ public static class BattlefieldDressingBuilder
     private class Mats
     {
         public Material Brick, Soot, Charred, Wood, Ash, Crater, Dirt, Roof, Plank, Frame, Glass, Hay, Soil, Road, Dome, Iron, Sail, Rust, Sand, Drum, Birch, Helmet, Plaster, Dunkelgelb, Tire, Canvas, Ballast, Wagon, VVS, Red;
+        public Material Leaf, LeafDark, Reed, Cattail, FlowerY, FlowerW, FlowerV, Rye, SkyBlue, Water, Mud;   // 자연 (make_nature_models.py)
         public readonly Dictionary<Material, Material> Burnt = new Dictionary<Material, Material>();
         public Mats()
         {
@@ -694,6 +702,17 @@ public static class BattlefieldDressingBuilder
             Wagon   = Mat("Map_Wagon",   new Color(0.34f, 0.19f, 0.15f), 0.05f);
             VVS     = Mat("Map_VVS",     new Color(0.22f, 0.28f, 0.19f), 0.2f);
             Red     = Mat("Map_Red",     new Color(0.55f, 0.07f, 0.05f), 0.1f);
+            Leaf     = Mat("Map_Leaf",     new Color(0.31f, 0.43f, 0.19f), 0.05f);   // 한여름 자작나무 잎
+            LeafDark = Mat("Map_LeafDark", new Color(0.22f, 0.33f, 0.15f), 0.05f);
+            Reed     = Mat("Map_Reed",     new Color(0.45f, 0.48f, 0.26f), 0.05f);
+            Cattail  = Mat("Map_Cattail",  new Color(0.28f, 0.19f, 0.11f), 0.05f);
+            FlowerY  = Mat("Map_FlowerY",  new Color(0.85f, 0.71f, 0.16f), 0.1f);
+            FlowerW  = Mat("Map_FlowerW",  new Color(0.88f, 0.87f, 0.82f), 0.1f);
+            FlowerV  = Mat("Map_FlowerV",  new Color(0.46f, 0.34f, 0.62f), 0.1f);
+            Rye      = Mat("Map_Rye",      new Color(0.64f, 0.55f, 0.30f), 0.0f);    // 7월 익어 가는 호밀
+            SkyBlue  = Mat("Map_SkyBlue",  new Color(0.55f, 0.62f, 0.66f), 0.2f);    // 소련기 아랫면
+            Water    = Mat("Map_Water",    new Color(0.10f, 0.13f, 0.12f), 0.93f);   // 고인 물·개울 (하늘이 비치게 매끈)
+            Mud      = Mat("Map_Mud",      new Color(0.17f, 0.14f, 0.10f), 0.35f);   // 젖은 흙
         }
 
         /// <summary>모델에서 온 재질 이름 → 같은 이름의 Map_* 재질 (없으면 나무)</summary>

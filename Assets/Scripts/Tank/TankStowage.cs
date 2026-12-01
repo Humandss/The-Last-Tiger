@@ -432,6 +432,7 @@ public static class TankStowage
         go.transform.SetParent(parent, true);
         go.GetComponent<MeshFilter>().sharedMesh = mesh;
         go.GetComponent<MeshRenderer>().sharedMaterial = mat;
+        if (name == "FrontTrack") SpareTrackArmor.Register(go.transform, mesh);   // 예비 궤도 = 덧댄 장갑
     }
 
     // ================= 모델 =================

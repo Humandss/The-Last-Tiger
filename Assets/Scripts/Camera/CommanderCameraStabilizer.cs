@@ -22,6 +22,9 @@ public class CommanderCameraStabilizer : MonoBehaviour
     private Vector3 _smoothed, _vel;     // 차체 기준 좌표
     private bool _init;
 
+    /// <summary>해치 안으로 들어가면 눈이 내려가는 높이 (CommanderHatch가 정함, 차체 위쪽 기준)</summary>
+    public static float HatchDrop;
+
     private void Start()
     {
         _localOffset = transform.localPosition;
@@ -33,7 +36,7 @@ public class CommanderCameraStabilizer : MonoBehaviour
     {
         if (_hull == null || transform.parent == null) return;
 
-        Vector3 targetWorld = transform.parent.TransformPoint(_localOffset);
+        Vector3 targetWorld = transform.parent.TransformPoint(_localOffset) - _hull.up * HatchDrop;
         Vector3 targetLocal = _hull.InverseTransformPoint(targetWorld);
 
         if (!_init || (targetLocal - _smoothed).sqrMagnitude > snapDistance * snapDistance)

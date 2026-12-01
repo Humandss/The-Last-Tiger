@@ -15,7 +15,7 @@ MonoBehaviour:
   detectionRange: 1500
   fieldOfView: 130
   preferredCombatRange: 25
-  useLeadTarget: 0
+  useLeadTarget: 1
   reactionTime: 0.8
   flankingChance: 0.3
   retreatHpThreshold: 0.2
@@ -23,3 +23,7 @@ MonoBehaviour:
   preferredAmmo: 1
   crewFightsFire: 1
   crewRepairs: 1
+  rangeErrorPercent: 9
+  rangeLearnTime: 6
+  correctionPerShot: 0.6
+  dispersionMul: 1.1

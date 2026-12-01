@@ -96,7 +96,15 @@ public class BallisticManager : MonoBehaviour
     private float fuzeTimer = 0.0f;
     private bool fuzeArmed;
     private bool hasFuzeOrigin;
-    private Vector3 fuzeOrigin;
+    private Vector3 fuzeOrigin, fuzeDir;
+    private bool _detonated;   // 이번 비행에서 이미 터졌음 (터진 뒤에는 더 나아가지 않음)
+
+    // 관통한 탄이 안에서 터지지 않고 반대편 장갑까지 가면: 그 장갑을 안에서 밖으로 뚫고 나가거나(출구 구멍) 박혀 멈춤.
+    // 탄은 겉면 메시의 안쪽 면에 부딪히지 않으므로, 관통 순간 반대편 겉면(출구 자리)을 미리 찾아 두고 탄이 거기 닿을 때 처리
+    private bool _exitPending;
+    private RaycastHit _exitHit;
+    private Vector3 _exitDir;
+    private bool _exitIsPlayer;
     [SerializeField] private float fuzeOriginNudge = 0.1f;
     private bool isInitialized = false;
     private float lifeTime = 0f;
@@ -148,6 +156,8 @@ public class BallisticManager : MonoBehaviour
         fuzeTimer = 0f;
         hasFuzeOrigin = false;
         fuzeOrigin = Vector3.zero;
+        _detonated = false;
+        _exitPending = false;
 
         id = System.Threading.Interlocked.Increment(ref idSeq);
         isPenetratingTerrain = false;
@@ -191,7 +201,33 @@ public class BallisticManager : MonoBehaviour
 
         NotifyNearbyAI(prevPos, pos);
         TryReportFlyby(dt);
-        HandleImpactSegment(prevPos, pos, maxImpactChainPerStep);
+        // 지난 걸음에 신관이 작동했고 터지는 지점이 이번 걸음 안에 있으면: 거기까지만 가서 터짐
+        // (장갑에 걸음 끝 무렵 맞아 터질 곳이 다음 걸음으로 넘어간 경우)
+        Vector3 stepEnd = pos;
+        if (fuzeArmed && hasFuzeOrigin && !_detonated)
+        {
+            Vector3 step = pos - prevPos;
+            float len = step.magnitude;
+            float along = len > 1e-5f ? Vector3.Dot(fuzeOrigin - prevPos, step / len) : 0f;
+            if (along <= len)
+            {
+                if (along > 0.02f) HandleImpactSegment(prevPos, prevPos + step / len * along, maxImpactChainPerStep);
+                if (!_detonated) { pos = fuzeOrigin; ExplodeNow(); }
+                XRayHitCam.NotifyShellStep(id, pos);
+                return;
+            }
+        }
+        HandleImpactSegment(prevPos, stepEnd, maxImpactChainPerStep);
+        if (_exitPending && !_detonated && gameObject.activeInHierarchy && Vector3.Dot(pos - _exitHit.point, _exitDir) >= 0f)
+        {
+            _exitPending = false;
+            if (!ExitThroughFarArmor()) return;      // 반대편 장갑에 박혀 멈춤
+        }
+        if (_detonated)
+        {
+            XRayHitCam.NotifyShellStep(id, pos);  // 경로는 터진 곳에서 끝
+            return;
+        }
 
         transform.position = pos;
         XRayHitCam.NotifyShellStep(id, pos);      // 피격 분석 창: 관통 후 내부 경로 기록
@@ -246,6 +282,8 @@ public class BallisticManager : MonoBehaviour
             shellSoundController.PlayGroundHit(hit.point, shell != null && shell.type == AmmoType.HE);   // 흙·나무·벽돌
         else
             shellSoundController.PlayHit(hit.point);
+        CommanderHatch.ReportImpact(hit.point, shell != null && shell.type == AmmoType.HE);
+        PlayerTankFoley.ReportHit(hit.collider);   // 내 전차에 맞았으면 강철 울림   // 해치 밖에 나온 전차장이 튄 파편에 다칠 수 있음
 
         if ((moduleMask.value & layerBit) != 0 && HandleModuleHit(hit, segDir, segLen, depth))
             return;
@@ -282,12 +320,78 @@ public class BallisticManager : MonoBehaviour
 
     private void ContinueAfterPenetration(RaycastHit hit, Vector3 segDir, float segLen, int depth)
     {
+        if (_detonated) return;
         float remain = segLen - hit.distance;
         if (remain <= 1e-4f) return;
+
+        // 신관이 작동했으면 터지는 지점까지만 가서 거기서 터짐 (실제로는 터지는 순간 탄이 사라짐).
+        // 예전에는 한 물리 걸음(10m 넘게)을 끝까지 간 뒤 걸음 끝에서 터뜨려서, 그 사이 승무원·반대편 장갑까지 뚫고 지나갔음
+        if (fuzeArmed && hasFuzeOrigin)
+        {
+            float toFuze = Vector3.Dot(fuzeOrigin - pos, segDir);
+            if (toFuze <= remain)
+            {
+                if (toFuze > 0.02f) HandleImpactSegment(pos, pos + segDir * toFuze, depth - 1);   // 가는 길의 승무원·부품
+                if (!_detonated) { pos = fuzeOrigin; ExplodeNow(); }
+                return;
+            }
+        }
 
         Vector3 newStart = pos;
         Vector3 newEnd = newStart + segDir * remain;
         HandleImpactSegment(newStart, newEnd, depth - 1);
+    }
+
+    // ── 장갑 파편 (스폴, behind-armor debris) ─────────────────────────
+    // 관통하는 순간 장갑 안쪽 면이 깨지며 쇳조각이 포탄 진행 방향으로 원뿔 모양(반각 35°)으로 쏟아짐.
+    // 실제 전차 승무원 사상의 큰 원인. 포탄이 굵을수록, 장갑을 남은 힘으로 뚫을수록 조각이 많고 셈.
+    //  - 조각 수 = 구경×0.35 + 남은 관통력×0.1 (12~70)  · 사거리 = 2.5m + 구경×0.012
+    //  - 조각 하나 피해 = 구경×0.22 × (0.6~1, 남은 관통력에 따라) × 거리 감쇠
+    //  - 한 부품·승무원이 받는 합계는 구경×0.8까지 (122mm ≈ 98, 88mm ≈ 70, 76mm ≈ 61; 승무원 체력 75)
+    [Header("Spall (관통 시 장갑 파편)")]
+    [SerializeField] private float spallConeDeg = 35f;
+    private static readonly RaycastHit[] _spallHits = new RaycastHit[24];
+    private readonly System.Collections.Generic.Dictionary<ModuleDamageController, float> _spallDmg = new System.Collections.Generic.Dictionary<ModuleDamageController, float>();
+
+    /// <param name="strength">1 = 관통 파편. 비관통 스캐빙은 0~0.45 (조각 수·조각 피해·상한을 함께 줄임)</param>
+    private void SpawnSpall(Vector3 point, Vector3 dir, float penLeft, float strength = 1f)
+    {
+        if (shell == null || dir.sqrMagnitude < 1e-8f || strength <= 0.01f) return;
+        dir.Normalize();
+        float cal = shell.caliber;
+        int rays = Mathf.Clamp(Mathf.RoundToInt((cal * 0.35f + penLeft * 0.1f) * Mathf.Sqrt(strength)), strength < 1f ? 4 : 12, 70);
+        float len = (2.5f + cal * 0.012f) * (strength < 1f ? 0.6f : 1f);
+        float perRay = cal * 0.22f * (0.6f + 0.4f * Mathf.Clamp01(penLeft / 50f)) * Mathf.Sqrt(strength);
+        float cap = cal * 0.8f * strength;
+        Vector3 start = point + dir * 0.12f;   // 막 뚫은 장갑 안쪽
+        int mask = fragmentHitMask.value | occluderMask.value | hitMeshMask.value;   // 겉면 메시까지 막음 (장갑 구역 상자 사이 틈)
+        Vector3 u = Vector3.Cross(dir, Mathf.Abs(dir.y) < 0.9f ? Vector3.up : Vector3.right).normalized, w = Vector3.Cross(dir, u);
+        float cosMax = Mathf.Cos(spallConeDeg * Mathf.Deg2Rad);
+        bool prevBack = Physics.queriesHitBackfaces;
+        Physics.queriesHitBackfaces = true;   // 안에서 밖으로 나가는 조각이 겉면 메시 안쪽 면에 걸리게
+        _spallDmg.Clear();
+        XRayHitCam.NotifyBurstBegin(id, start);
+        for (int i = 0; i < rays; i++)
+        {
+            float cosT = Mathf.Lerp(1f, cosMax, UnityEngine.Random.value), sinT = Mathf.Sqrt(Mathf.Max(0f, 1f - cosT * cosT));
+            float phi = UnityEngine.Random.value * Mathf.PI * 2f;
+            Vector3 d = dir * cosT + (u * Mathf.Cos(phi) + w * Mathf.Sin(phi)) * sinT;
+            int n = Physics.RaycastNonAlloc(start, d, _spallHits, len, mask, QueryTriggerInteraction.Collide);
+            float best = float.MaxValue; int bi = -1;
+            for (int k = 0; k < n; k++) if (_spallHits[k].distance < best) { best = _spallHits[k].distance; bi = k; }
+            if (bi < 0) { if (XRayHitCam.FragmentsWanted) XRayHitCam.NotifyFragmentRay(start, start + d * len, false); continue; }
+            var h = _spallHits[bi];
+            var mod = (fragmentHitMask.value & (1 << h.collider.gameObject.layer)) != 0 ? h.collider.GetComponentInParent<ModuleDamageController>() : null;
+            if (XRayHitCam.FragmentsWanted) XRayHitCam.NotifyFragmentRay(start, h.point, mod != null);
+            if (mod == null) continue;   // 반대편 장갑 등에 막힘
+            float dmg = perRay * (1f - 0.7f * h.distance / len);
+            _spallDmg.TryGetValue(mod, out float sum);
+            _spallDmg[mod] = Mathf.Min(cap, sum + dmg);
+        }
+        Physics.queriesHitBackfaces = prevBack;
+        XRayHitCam.NotifyBurstEnd();
+        foreach (var kv in _spallDmg) if (kv.Key != null) kv.Key.TakeDamage(kv.Value, DamageType.Fragment);
+        Debug.Log($"[SPALL] {shell.shellName} 조각 {rays}개 → 맞은 부품·승무원 {_spallDmg.Count}");
     }
 
     private bool HandleModuleHit(RaycastHit hit, Vector3 segDir, float segLen, int depth)
@@ -295,7 +399,8 @@ public class BallisticManager : MonoBehaviour
         ModuleDamageController module = hit.collider.GetComponentInParent<ModuleDamageController>();
         if (module == null) return false;
 
-        module.TakeDamage(moduleDirectDamage, DamageType.DirectHit);
+        // 포탄 자체가 부품·승무원을 뚫고 지나감: 구경에 비례 (88mm 기준 = moduleDirectDamage)
+        module.TakeDamage(moduleDirectDamage * Mathf.Clamp(shell != null ? shell.caliber / 88f : 1f, 0.5f, 2f), DamageType.DirectHit);
 
         bool penetrated = HandleObjectPenetration(hit, segDir);
         if (!penetrated) return true;
@@ -353,10 +458,45 @@ public class BallisticManager : MonoBehaviour
         sway.Hit(segDir, shell.projectileMass, velocity.magnitude, fraction);
     }
 
+    /// <summary>
+    /// 도탄 기준 각도 (장갑면 법선에서 벗어난 각도). 실제 사격 시험을 바탕으로:
+    ///  - 탄두 모양(ShellData.baseRicochetAngleDeg): 뾰족한 철갑탄(BR-471·BR-365K) 약 60°,
+    ///    캡을 씌운·둥근 탄두(PzGr 39 APCBC·BR-350B) 약 70°, 고폭탄은 맞으면 바로 터져 거의 튕기지 않음(80°)
+    ///  - 구경 대 장갑 두께: 포탄이 장갑보다 굵을수록 장갑을 눌러 뚫어서 잘 안 튕김.
+    ///    두께/구경 비가 1보다 작으면 그만큼 기준이 올라가고(최대 +10°), 0.5보다 작으면(장갑이 구경 절반도 안 됨) 튕기지 않음
+    /// </summary>
+    private float RicochetThresholdDeg(ArmorManager zone)
+    {
+        float th = zone.GetRicochetThresholdDeg(shell.baseRicochetAngleDeg);
+        float tOverD = zone.GetBaseArmorMm() / Mathf.Max(1f, shell.caliber);
+        if (tOverD < 0.5f) return 91f;
+        if (tOverD < 1f) th += (1f - tOverD) * 20f;
+        return Mathf.Min(th, 88f);
+    }
+
+    /// <summary>
+    /// 경사 장갑의 유효 두께. 예전엔 모든 포탄에 두께 / cos(각도)를 그대로 썼음.
+    /// 실제로는 포탄이 장갑보다 굵을수록(두께/구경 비가 작을수록) 경사의 이득이 줄어듦 — 굵은 포탄은 장갑을 "눌러" 뚫어서
+    /// 비스듬해도 덜 미끄러짐 (사격 시험 기반의 경사 보정표: 두께/구경 0.8에서 45°면 약 1.27배, 1.0이면 약 1.35배, 그보다 두꺼우면 1/cos 이상).
+    /// 그래서 경사 배율 = (1/cos)^n, n = 두께/구경에 따라 0.55 ~ 1.05 (두께 = 구경×0.8 → 0.69, 구경과 같음 → 0.87).
+    ///  예) IS-2 122mm vs 티거 정면 100mm(비 0.82): 45°로 각을 줘도 약 128mm (예전 141mm) → 1.2km(관통력 약 141mm)에서 뚫림, 55° 이상이면 막힘
+    ///      티거 88mm vs T-34 정면 45mm·60° 경사(비 0.51): 약 66mm (예전 90mm) — 굵은 포 앞에서 T-34 경사 장갑이 덜 통했던 기록과 맞음
+    ///      T-34 76mm vs 티거 100mm(비 1.31): 경사 이득이 조금 더 커짐 (얇은 포탄은 비스듬하면 더 잘 막힘)
+    /// </summary>
+    private float EffectiveArmorMm(float baseMm, float cosToNormal)
+    {
+        float c = Mathf.Max(minCosForArmor, cosToNormal);
+        float tOverD = baseMm / Mathf.Max(1f, shell != null ? shell.caliber : baseMm);
+        float n = Mathf.Clamp(0.69f + 0.9f * (tOverD - 0.8f), 0.55f, 1.05f);
+        return baseMm * Mathf.Pow(1f / c, n);
+    }
+
     private bool HandleArmorHit(RaycastHit hit, Vector3 segDir, float cosToNormal, float angleToNormal, ArmorManager zone)
     {
-        float ricTh = zone.GetRicochetThresholdDeg(shell.baseRicochetAngleDeg);
-        if (shell.canRicochet && angleToNormal >= ricTh)
+        float ricTh = RicochetThresholdDeg(zone);
+        // 기준 각도 ±4° 안에서는 튕길 수도, 박힐 수도 있음 (실제 사격 시험처럼 칼같이 갈리지 않음)
+        float ricChance = Mathf.InverseLerp(ricTh - 4f, ricTh + 4f, angleToNormal);
+        if (shell.canRicochet && ricChance > 0f && UnityEngine.Random.value < ricChance)
         {
             Debug.Log($"[RICOCHET] zone={zone.zoneName} angle={angleToNormal:0.0} threshold={ricTh:0.0}");
             SpawnImpactDecal(hit, ImpactType.Ricochet);
@@ -369,7 +509,14 @@ public class BallisticManager : MonoBehaviour
         }
 
         float baseArmorMm = zone.GetBaseArmorMm();
-        float effectiveMm = baseArmorMm / Mathf.Max(minCosForArmor, cosToNormal);
+        float effectiveMm = EffectiveArmorMm(baseArmorMm, cosToNormal);
+        // 장갑 위에 걸어 둔 예비 궤도를 먼저 지났으면 그만큼 더 (궤도 한 짝 ≈ 20mm, 비스듬하면 더 두껍게)
+        if (SpareTrackArmor.Crossed(hit.collider.transform.root, hit.point, segDir, out float trackCos))
+        {
+            float extra = EffectiveArmorMm(SpareTrackArmor.LinkMm, trackCos);
+            effectiveMm += extra;
+            Debug.Log($"[SPARE TRACK] zone={zone.zoneName} 예비 궤도 +{extra:0}mm");
+        }
 
         float vNow = velocity.magnitude;
         float v0 = Mathf.Max(1e-3f, shell.muzzleVelocity);
@@ -386,18 +533,27 @@ public class BallisticManager : MonoBehaviour
             RockTarget(zone, segDir, 0.8f);            // 관통: 대부분 안에서 멈추며 전달
             if (isPlayerShell) OnEnemyPenetrated?.Invoke();
             XRayHitCam.NotifyArmorPenetration(id, isPlayerShell, zone, hit.point, segDir, angleToNormal, baseArmorMm, effectiveMm, penMm, shell);
+            SpawnSpall(hit.point, segDir, penLeft);    // 장갑 안쪽으로 쏟아지는 쇳조각 (신관과 상관없이 늘)
+            if (hit.collider.transform.root.CompareTag("Player"))
+                TigerInteriorView.ReportPenetration(hit.point, segDir, shell.caliber);   // 내 전차: 포탑·차체 안쪽 벽에도 관통 자국
+            FindExitPoint(hit, segDir);
             if (shell.canExplode)
-                TryArmFuzeAfterPen(effectiveMm, hit.point, segDir);
+                TryArmFuzeAfterPen(effectiveMm, hit.point, segDir, penLeft / Mathf.Max(1e-3f, penMm));
 
             return HandleArmorPenetration(hit, segDir, penMm, penLeft);
         }
 
         Debug.Log($"[NO PEN] zone={zone.zoneName}, original pen ={pen:0}, effective pen={penMm:0} eff={effectiveMm:0} angleN={angleToNormal:0}");
+        // 뚫지 못해도 아주 무거운 포탄(100mm 이상)이 거의 뚫을 만큼 세게 맞으면 장갑 안쪽 면이 깨져 떨어져 나옴(스캐빙).
+        // 122mm에 맞은 티거 승무원이 관통 없이도 다치거나 장비가 망가졌다는 기록이 많음. 관통의 75% 이상일 때, 세기는 관통 직전일수록 강하게(최대 관통 파편의 45%)
+        float ratio = penMm / Mathf.Max(1f, effectiveMm);
+        if (shell.caliber >= 100f && ratio >= 0.75f && shell.type != AmmoType.HE)
+            SpawnSpall(hit.point, segDir, 0f, 0.45f * Mathf.InverseLerp(0.75f, 1f, ratio));
         SpawnImpactDecal(hit, ImpactType.NoPenetration);
         RockTarget(zone, segDir, 1f);                  // 비관통: 장갑에서 멈추며 전부 전달
         if (isPlayerShell) OnEnemyNoPenetration?.Invoke();
         XRayHitCam.NotifyArmorNoPenetration(id, isPlayerShell, zone, hit.point, segDir, hit.normal, angleToNormal, baseArmorMm, effectiveMm, penMm, shell);
-        if (shell.type == AmmoType.HE) ExplodeNow();
+        if (shell.type == AmmoType.HE) ExplodeAt(hit.point - segDir * 0.08f);     // 장갑 겉면에서 (안으로는 못 들어감)
         else PoolManager.Instance.Return(gameObject);
         return false;
     }
@@ -524,7 +680,7 @@ public class BallisticManager : MonoBehaviour
         if (pen <= 0f)
         {
             Debug.Log($"[ObjPen] stop thickness={thicknessM:F3} cost={cost:F1} pen<=0");
-            if (shell.type == AmmoType.HE) ExplodeNow();
+            if (shell.type == AmmoType.HE) ExplodeAt(hit.point - dirN * 0.08f);       // 맞은 벽·소품 겉면에서
             else PoolManager.Instance.Return(gameObject);
             return false;
         }
@@ -535,7 +691,7 @@ public class BallisticManager : MonoBehaviour
 
         if (speed < minSpeedAfterPen)
         {
-            if (shell.type == AmmoType.HE) ExplodeNow();
+            if (shell.type == AmmoType.HE) ExplodeAt(exitHit.point + dirN * 0.05f);
             else PoolManager.Instance.Return(gameObject);
             return false;
         }
@@ -575,7 +731,13 @@ public class BallisticManager : MonoBehaviour
         return false;
     }
 
-    private void TryArmFuzeAfterPen(float traversedArmorMm, Vector3 originCandidate, Vector3 shotDir)
+    /// <summary>
+    /// 철갑유탄 신관: 장갑을 충분히 두껍게 뚫으면(fuzeSensitivity mm 이상) 작동.
+    /// 터지는 곳 = 장갑을 뚫고 남은 속도 × 신관 지연(약 1ms) 만큼 더 들어간 곳 (보통 0.3~1m 안쪽, 전투실 가운데).
+    /// 가는 길에 부품·승무원·반대편 장갑이 있으면 그 바로 앞에서 터짐.
+    /// (예전에는 지연과 상관없이 늘 장갑 바로 안쪽 10cm에서 터져서, 파편 절반이 방금 뚫은 장갑에 막혔음)
+    /// </summary>
+    private void TryArmFuzeAfterPen(float traversedArmorMm, Vector3 originCandidate, Vector3 shotDir, float keepFrac = 1f)
     {
         if (!shell.canExplode || fuzeArmed) return;
 
@@ -589,18 +751,29 @@ public class BallisticManager : MonoBehaviour
         if (dirN.sqrMagnitude < 1e-8f) dirN = transform.forward;
 
         float nudge = Mathf.Max(fuzeOriginNudge, enter + 0.04f);
-        fuzeOrigin = originCandidate + dirN * nudge;
+        // 뚫고 남은 속도 (HandleArmorPenetration과 같은 식) × 지연 = 더 들어가는 거리
+        float vRes = velocity.magnitude * Mathf.Sqrt(Mathf.Max(0.05f, Mathf.Clamp01(keepFrac))) * (1f - Mathf.Clamp01(penetrationSpeedLoss));
+        float travel = Mathf.Clamp(vRes * Mathf.Max(0f, shell.fuzeDelay), 0.15f, 2.5f);
+        Vector3 inside = originCandidate + dirN * nudge;
+        int stopMask = fragmentHitMask.value | occluderMask.value | hitMeshMask.value;
+        bool prevBack = Physics.queriesHitBackfaces;
+        Physics.queriesHitBackfaces = true;
+        if (Physics.Raycast(inside, dirN, out RaycastHit stop, travel, stopMask, QueryTriggerInteraction.Collide))
+            travel = Mathf.Max(0.05f, stop.distance - 0.08f);
+        Physics.queriesHitBackfaces = prevBack;
+        fuzeOrigin = inside + dirN * travel;
+        fuzeDir = dirN;
         hasFuzeOrigin = true;
 
         fuzeArmed = true;
         fuzeTimer = Mathf.Max(0f, shell.fuzeDelay);
 
-        Debug.Log($"[APHE] FUZE ARMED armor={traversedArmorMm:0.0}mm delay={fuzeTimer:0.000}s");
+        Debug.Log($"[APHE] FUZE ARMED armor={traversedArmorMm:0.0}mm delay={fuzeTimer:0.000}s → 안쪽 {Vector3.Distance(originCandidate, fuzeOrigin):0.00}m에서 폭발");
     }
 
     private void TickFuze(float dt)
     {
-        if (!fuzeArmed || !shell.canExplode) return;
+        if (_detonated || !fuzeArmed || !shell.canExplode) return;
 
         fuzeTimer -= dt;
         if (fuzeTimer > 0f) return;
@@ -610,19 +783,29 @@ public class BallisticManager : MonoBehaviour
 
     private void ExplodeNow()
     {
+        if (_detonated) return;
+        _detonated = true;
+        fuzeArmed = false;
         Vector3 origin = hasFuzeOrigin ? fuzeOrigin : pos;
+        pos = origin;
 
         XRayHitCam.NotifyBurstBegin(id, origin);   // 피격 분석 창: 파편 기록 시작
         ShellExplosion.ExplodeFragmentsFromTntGrams(
             origin: origin,
             tntGrams: shell.tntMass,
-            occluderMask: occluderMask,
+            // 전차 안에서 터질 때(철갑유탄 신관)만 겉면 메시로도 막음 (장갑 구역 상자 사이 틈으로 새지 않게).
+            // 바깥에서 터진 고폭탄은 예전대로 → 궤도·포신 같은 바깥 부품에 파편이 닿음
+            occluderMask: hasFuzeOrigin ? (occluderMask | hitMeshMask) : occluderMask,
             damageMask: fragmentHitMask,
-            baseDamageAtCenter: baseFragDamage,
+            // 작약이 많을수록 파편이 크고 셈: 기준 피해 × (작약 / 100g)^(1/3) (88mm PzGr39 109g ≈ 1.03배, 85mm 77g ≈ 0.92배, 122mm 246g ≈ 1.35배)
+            // 예전엔 모든 탄이 같은 기준(120)이라 한 대상이 받는 상한(기준×1.6)도 같아서, 122mm가 85mm와 다를 바 없었음
+            baseDamageAtCenter: baseFragDamage * Mathf.Clamp(Mathf.Pow(Mathf.Max(1f, shell.tntMass) / 100f, 1f / 3f), 0.6f, 1.6f),
             radiusAt1Kg: radiusAt1Kg,
             raysAt1Kg: raysAt1Kg,
             includeTriggers: true,
-            debug: false
+            debug: false,
+            forward: hasFuzeOrigin ? fuzeDir : Vector3.zero,
+            coneDeg: hasFuzeOrigin && shell.type != AmmoType.HE ? 70f : 180f
         );
         XRayHitCam.NotifyBurstEnd();
 
@@ -643,8 +826,16 @@ public class BallisticManager : MonoBehaviour
             return;
         }
 
-        if (shell.type == AmmoType.HE) ExplodeNow();
+        if (shell.type == AmmoType.HE) ExplodeAt(hit.point + hit.normal * 0.1f);   // 땅 위에서
         else PoolManager.Instance.Return(gameObject);
+    }
+
+    /// <summary>그 자리에서 폭발 (고폭탄이 맞은 곳). 신관 지연 위치는 쓰지 않음</summary>
+    private void ExplodeAt(Vector3 point)
+    {
+        pos = point;
+        hasFuzeOrigin = false;
+        ExplodeNow();
     }
 
     private void SpawnExplosion(RaycastHit hit)
@@ -659,7 +850,52 @@ public class BallisticManager : MonoBehaviour
         PoolManager.Instance.ReturnDelayed(go, delay);
     }
 
-    private void SpawnImpactDecal(RaycastHit hit, ImpactType type)
+    // 들어간 전차의 반대편 겉면: 탄 진행 방향 멀리서 거꾸로 쏴서 같은 전차 겉면 중 처음 걸리는 곳 = 탄이 빠져나갈 자리
+    private void FindExitPoint(RaycastHit entry, Vector3 dir)
+    {
+        _exitPending = false;
+        Transform root = entry.collider.transform.root;
+        const float L = 14f;
+        Vector3 from = entry.point + dir * L;
+        var hits = Physics.RaycastAll(from, -dir, L - 0.05f, hitMeshMask, QueryTriggerInteraction.Ignore);
+        float best = float.MaxValue;
+        foreach (var h in hits)
+        {
+            if (h.collider.transform.root != root) continue;
+            if (Vector3.Dot(h.normal, dir) <= 0.05f) continue;          // 바깥을 향한 뒤쪽 면만
+            if (h.distance < best) { best = h.distance; _exitHit = h; }
+        }
+        if (best == float.MaxValue) return;
+        _exitDir = dir;
+        _exitIsPlayer = root.CompareTag("Player");
+        _exitPending = true;
+    }
+
+    // 반대편 장갑을 안에서 밖으로: 남은 관통력이 그 장갑의 유효 두께보다 크면 뚫고 나감(출구 구멍), 아니면 박혀 멈춤
+    // 반환: 탄이 계속 날아가면 true
+    private bool ExitThroughFarArmor()
+    {
+        float cos = Mathf.Clamp01(Vector3.Dot(_exitDir, _exitHit.normal));
+        ArmorManager zone = FindZone(_exitHit.point);
+        float farMm = zone != null ? EffectiveArmorMm(zone.GetBaseArmorMm(), cos) : 0f;
+        if (pen < farMm)
+        {
+            Debug.Log($"[EXIT STOP] 반대편 장갑에 박힘: 남은 관통력 {pen:0} < 유효 두께 {farMm:0}");
+            pos = _exitHit.point - _exitDir * 0.05f;
+            transform.position = pos;
+            XRayHitCam.NotifyShellStep(id, pos);
+            PoolManager.Instance.Return(gameObject);
+            return false;
+        }
+        pen -= farMm;
+        Debug.Log($"[EXIT] 반대편 장갑을 뚫고 나감: 유효 두께 {farMm:0}, 남은 관통력 {pen:0}");
+        SpawnImpactDecal(_exitHit, ImpactType.Penetration, 1.3f);       // 바깥: 출구 구멍 (안에서 밀려 나와 들어간 구멍보다 크고 거침)
+        if (_exitIsPlayer)
+            TigerInteriorView.ReportPenetration(_exitHit.point, _exitDir, shell.caliber);   // 내 전차: 반대편 안쪽 벽에도 자국
+        return true;
+    }
+
+    private void SpawnImpactDecal(RaycastHit hit, ImpactType type, float sizeMul = 1f)
     {
         GameObject prefab = type switch
         {
@@ -679,16 +915,35 @@ public class BallisticManager : MonoBehaviour
         if (!isValidSurface) return;
 
         Vector3 spawnPos = hit.point + hit.normal * decalSurfaceOffset;
-        Quaternion rot = Quaternion.LookRotation(-hit.normal, Vector3.up);
-        rot *= Quaternion.Euler(0f, 0f, UnityEngine.Random.Range(0f, 360f));
+        Quaternion rot;
+        Vector3 along = Vector3.ProjectOnPlane(velocity, hit.normal);   // 맞기 직전 탄이 가던 방향 (장갑면에 눕힘)
+        if (type == ImpactType.Ricochet && along.sqrMagnitude > 1e-4f)
+            rot = Quaternion.LookRotation(-hit.normal, along.normalized);   // 도탄: 긁힌 홈이 탄이 스친 방향으로 (텍스처 위쪽 = 빠져나간 쪽)
+        else
+        {
+            rot = Quaternion.LookRotation(-hit.normal, Mathf.Abs(Vector3.Dot(hit.normal, Vector3.up)) > 0.95f ? Vector3.forward : Vector3.up);
+            rot *= Quaternion.Euler(0f, 0f, UnityEngine.Random.Range(0f, 360f));
+        }
 
         GameObject decal = PoolManager.Instance.Spawn(prefab, spawnPos, rot);
         if (decal == null) return;
 
         // 1) 부모 연결 전에 월드 스케일 먼저 세팅
         //    (이 시점엔 부모 없으므로 localScale = worldScale)
-        float caliberScale = shell.caliber * decalCaliberFactor;
-        decal.transform.localScale = prefab.transform.localScale * caliberScale;
+        // 데칼 프로젝터는 크기 고정 모드라 변환 배율로는 안 커짐 → 프로젝터 크기를 구경에 맞춰 직접 정함
+        //  관통: 지름 4.5×구경 (구멍 + 맨 쇠 고리 + 그을음), 비관통: 3.5×구경, 도탄: 폭 2.5×구경 · 길이 8×구경
+        decal.transform.localScale = prefab.transform.localScale;
+        var proj = decal.GetComponent<UnityEngine.Rendering.Universal.DecalProjector>();
+        if (proj == null) proj = decal.GetComponentInChildren<UnityEngine.Rendering.Universal.DecalProjector>();
+        if (proj != null)
+        {
+            float cal = Mathf.Max(0.02f, shell.caliber * 0.001f);
+            Vector2 sz = type == ImpactType.Penetration ? new Vector2(4.5f, 4.5f) * cal
+                       : type == ImpactType.Ricochet ? new Vector2(2.5f * cal, 8f * cal)
+                       : new Vector2(3.5f, 3.5f) * cal;
+            sz *= sizeMul;
+            proj.size = new Vector3(sz.x, sz.y, 0.3f);
+        }
 
         // 2) 그 후 부모 연결 (worldPositionStays:true → 월드 스케일 보존)
         //    Unity가 부모 lossyScale을 고려해 localScale을 자동 계산하므로
@@ -704,10 +959,10 @@ public class BallisticManager : MonoBehaviour
     {
         if (!isPlayerShell) return;
 
-        TankAIController[] controllers = FindObjectsByType<TankAIController>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+        var controllers = TankAIController.Active;   // 예전: 포탄마다 매 물리 프레임 씬 전체에서 찾음
         float radiusSqr = aiReactionRadius * aiReactionRadius;
 
-        for (int i = 0; i < controllers.Length; i++)
+        for (int i = controllers.Count - 1; i >= 0; i--)
         {
             TankAIController ai = controllers[i];
             if (ai == null) continue;
@@ -715,7 +970,7 @@ public class BallisticManager : MonoBehaviour
             float distSqr = DistancePointToSegmentSqr(ai.transform.position, from, to);
             if (distSqr > radiusSqr) continue;
 
-            ai.OnNearbyShell(id, to);
+            ai.OnNearbyShell(id, to, to - from);   // 날아온 방향도 넘김 (적이 쏜 쪽을 경계하게)
         }
     }
 

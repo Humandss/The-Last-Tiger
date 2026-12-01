@@ -2,8 +2,9 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// 처음 등장하는 T-34-76 종대를 숲 속에 숨겨 둠: 종대가 서 있는 길 양옆에 나무를 심어서
-/// (우리 쪽은 빽빽하게, 반대쪽은 듬성듬성) 처음엔 안 보이다가, 길을 따라 움직이면서 숲 가장자리 밖으로 나오게.
+/// 처음 등장하는 T-34-76 종대가 숲을 등지고 숲 가장자리 앞에 서 있게 나무를 심음:
+/// 종대 뒤(우리 반대쪽)는 빽빽하게 4줄, 우리 쪽은 맨 뒤 전차보다 뒤에만 듬성듬성 → 전차 앞(우리 쪽)이 트여 있어 처음부터 서로 쏠 수 있음.
+/// (예전에는 우리 쪽을 빽빽하게 막아 숲 속에 숨겼는데, 나무에 가려 T-34가 거의 쏘지 못했음)
 /// 길(종대 진행 방향 ±8.5m, RoadHalfWidth)은 비워 두어 전차가 나무에 걸리지 않음. 나무는 지형의 나무 종류(Terrain 나무 프로토타입)를 그대로 씀.
 /// MissionManager가 게임 시작 때 한 번 부름.
 /// </summary>
@@ -160,14 +161,14 @@ public static class AmbushTreeCover
         float R(float lo, float hi) => lo + (float)rng.NextDouble() * (hi - lo);
         int count = 0;
 
-        // 우리 쪽: 4줄로 빽빽하게 (길 가장자리에서 약 18m 깊이) → 시야를 가림
+        // 종대 뒤 (우리 반대쪽): 4줄로 빽빽하게 → 숲을 등지고 선 모습, 우리 쪽에서 보면 전차 뒤가 숲
         for (int row = 0; row < 4; row++)
             for (float a = minA; a <= maxA; a += R(3.0f, 4.2f))
-                count += Plant(root, prefabs, terrain, center + along * a + across * playerSide * (RoadHalfWidth + 1.2f + row * 4.5f + R(-1.2f, 1.2f)), rng) ? 1 : 0;
-        // 반대쪽: 2줄 듬성듬성 (숲 속 길처럼 보이게)
-        for (int row = 0; row < 2; row++)
-            for (float a = minA; a <= maxA; a += R(4.5f, 7f))
-                count += Plant(root, prefabs, terrain, center + along * a - across * playerSide * (RoadHalfWidth + 1.5f + row * 6f + R(-1.5f, 1.5f)), rng) ? 1 : 0;
+                count += Plant(root, prefabs, terrain, center + along * a - across * playerSide * (RoadHalfWidth + 1.2f + row * 4.5f + R(-1.2f, 1.2f)), rng) ? 1 : 0;
+        // 우리 쪽: 맨 뒤 전차보다 뒤에만 1줄 듬성듬성 (숲에서 나온 길처럼). 전차 앞은 비워 둠 → 나무에 가려 못 쏘는 일이 없게
+        float tailA = minA + 30f - 8f;   // 맨 뒤 전차 자리 - 8m
+        for (float a = minA; a <= tailA; a += R(4.5f, 7f))
+            count += Plant(root, prefabs, terrain, center + along * a + across * playerSide * (RoadHalfWidth + 1.5f + R(-1.5f, 1.5f)), rng) ? 1 : 0;
 
         Debug.Log($"[AmbushTreeCover] T-34-76 {column.Count}대 주변에 나무 {count}그루");
     }

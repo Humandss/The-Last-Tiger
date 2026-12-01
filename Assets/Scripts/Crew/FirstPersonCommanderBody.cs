@@ -23,7 +23,14 @@ public class FirstPersonCommanderBody : MonoBehaviour
     [Header("팔 — 쌍안경")]
     [SerializeField] private float binoForward = 0.16f;
     [SerializeField] private float binoSide = 0.07f;
-    [SerializeField] private float raiseSpeed = 4f;
+    [SerializeField] private float raiseTime = 0.55f;    // 쌍안경을 가슴에서 눈까지 들어 올리는 시간
+    [SerializeField] private float lowerTime = 0.4f;
+
+    /// <summary>쌍안경이 눈에 닿았음 (CameraController가 이때 확대 화면을 켬). 1인칭 몸이 없거나 숨었으면 늘 참</summary>
+    public static bool BinocularsAtEyes => _inst == null || !_inst._built || _inst._hiddenNow || _inst._raise >= 0.92f;
+    private static FirstPersonCommanderBody _inst;
+    private bool _hiddenNow;
+    private Transform _bino;
 
     private static readonly string[] WeaponMeshes =
         { "Flammenwerfer", "K98", "Luger_P08", "MG42", "MP40", "Panzerfaust_launcher", "PanzerSchreck", "STG44" };
@@ -49,14 +56,18 @@ public class FirstPersonCommanderBody : MonoBehaviour
     public static bool HiddenByCutscene;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-    private static void ResetStatics() => HiddenByCutscene = false;
+    private static void ResetStatics() { HiddenByCutscene = false; _inst = null; }
+
+    private void Awake() { _inst = this; }
 
     private void LateUpdate()
     {
         if (_failed) return;
         if (!_built) { TryBuild(); if (!_built) return; }
-        if (_root != null && _root.gameObject.activeSelf == HiddenByCutscene) _root.gameObject.SetActive(!HiddenByCutscene);
-        if (HiddenByCutscene) return;
+        bool hidden = HiddenByCutscene || CommanderHatch.Inside01 > 0.6f;   // 해치 안으로 들어가면 몸은 안 보임 (관측창 화면)
+        if (_root != null && _root.gameObject.activeSelf == hidden) _root.gameObject.SetActive(!hidden);
+        _hiddenNow = hidden;
+        if (hidden) { _raise = _cc != null && _cc.IsZooming ? 1f : 0f; return; }
         if (_root == null || _cc == null || _cc.Cam == null) return;
 
         Transform cam = _cc.Cam.transform;
@@ -72,22 +83,80 @@ public class FirstPersonCommanderBody : MonoBehaviour
         Vector3 eyeWant = cam.position - fwd * eyeBehindCamera;
         _root.position += eyeWant - _root.TransformPoint(_eyeLocal);
 
-        // 팔: 해치 테두리 ↔ 쌍안경
-        float target = _cc.IsZooming ? 1f : 0f;
-        _raise = Mathf.MoveTowards(_raise, target, Time.deltaTime * raiseSpeed);
-        float k = Mathf.SmoothStep(0f, 1f, _raise);
+        // 쌍안경 들기·내리기: 0~0.35 두 손이 테두리에서 가슴의 쌍안경으로, 0.35~1 쌍안경을 눈까지 들어 올림
+        // 내릴 때는 거꾸로 (확대 화면은 우클릭하자마자 꺼지고, 쌍안경이 내려가는 게 보임)
+        bool want = _cc.IsZooming;
+        _raise = Mathf.MoveTowards(_raise, want ? 1f : 0f, Time.deltaTime / Mathf.Max(0.05f, want ? raiseTime : lowerTime));
+        float grab = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(_raise / 0.35f));
+        float lift = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((_raise - 0.35f) / 0.65f));
 
         Vector3 right = Vector3.Cross(up, fwd);
         Vector3 eye = _root.TransformPoint(_eyeLocal);
+        Vector3 camFwd = cam.forward;
+
+        // 쌍안경 자리: 가슴에 끈으로 걸려 앞쪽 아래를 향함 ↔ 눈앞 (시선 방향)
+        Vector3 chestPos = _chest.position + fwd * 0.17f - up * 0.10f;
+        Quaternion chestRot = Quaternion.LookRotation(Vector3.Slerp(fwd, -up, 0.65f), fwd);
+        Vector3 eyePos = eye + camFwd * binoForward - up * 0.01f;
+        Quaternion eyeRot = Quaternion.LookRotation(camFwd, up);
+        // 들어 올리는 길: 몸 앞으로 살짝 내밀었다가 눈으로
+        Vector3 binoPos = Vector3.Lerp(chestPos, eyePos, lift) + fwd * (Mathf.Sin(lift * Mathf.PI) * 0.06f);
+        Quaternion binoRot = Quaternion.Slerp(chestRot, eyeRot, Mathf.SmoothStep(0f, 1f, lift));
+        if (_bino != null)
+        {
+            _bino.SetPositionAndRotation(binoPos, binoRot);
+            bool showBino = _raise < 0.95f;   // 눈에 닿으면 숨김 (그다음은 쌍안경 확대 화면)
+            if (_bino.gameObject.activeSelf != showBino) _bino.gameObject.SetActive(showBino);
+        }
+
         foreach (var arm in new[] { _armL, _armR })
         {
             if (arm == null) continue;
             Vector3 rim  = _chest.position + fwd * rimForward + right * arm.side * rimSide - up * rimDown;
-            Vector3 bino = eye + fwd * binoForward + right * arm.side * binoSide - up * 0.03f;
+            Vector3 grip = binoPos + binoRot * new Vector3(arm.side * binoSide, -0.015f, -0.02f);   // 쌍안경 양옆을 쥠
             Vector3 poleDown  = -up * 1.0f + right * arm.side * 0.45f + fwd * 0.1f;   // 테두리에 걸칠 때: 팔꿈치 아래·바깥
             Vector3 poleRaise = right * arm.side * 1.0f - up * 0.4f;                  // 쌍안경 들 때: 팔꿈치 옆
-            PoseArm(arm, Vector3.Lerp(rim, bino, k), Vector3.Lerp(poleDown, poleRaise, k));
+            Vector3 pole = Vector3.Lerp(Vector3.Lerp(poleDown, poleRaise, 0.4f * grab), poleRaise, lift);
+            PoseArm(arm, Vector3.Lerp(rim, grip, grab), pole);
         }
+    }
+
+    /// <summary>쌍안경 (6x30 군용 쌍안경 느낌: 두 통 + 가운데 다리 + 고무 눈받이 + 대물렌즈 테 + 초점 바퀴)</summary>
+    private Transform BuildBinoculars()
+    {
+        var root = new GameObject("FP_Binoculars").transform;
+        root.SetParent(_root, false);
+        var lit = Shader.Find("Universal Render Pipeline/Lit");
+        Material body = null, rubber = null, glass = null;
+        if (lit != null)
+        {
+            body = new Material(lit); body.SetColor("_BaseColor", new Color(0.09f, 0.09f, 0.08f)); body.SetFloat("_Smoothness", 0.35f); _mats.Add(body);
+            rubber = new Material(lit); rubber.SetColor("_BaseColor", new Color(0.03f, 0.03f, 0.03f)); rubber.SetFloat("_Smoothness", 0.1f); _mats.Add(rubber);
+            glass = new Material(lit); glass.SetColor("_BaseColor", new Color(0.12f, 0.16f, 0.2f)); glass.SetFloat("_Smoothness", 0.95f); glass.SetFloat("_Metallic", 0.5f); _mats.Add(glass);
+        }
+        void Part(PrimitiveType t, Vector3 pos, Vector3 euler, Vector3 scale, Material m)
+        {
+            var p = GameObject.CreatePrimitive(t);
+            Destroy(p.GetComponent<Collider>());
+            p.transform.SetParent(root, false);
+            p.transform.localPosition = pos;
+            p.transform.localRotation = Quaternion.Euler(euler);
+            p.transform.localScale = scale;
+            var r = p.GetComponent<MeshRenderer>();
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            if (m != null) r.sharedMaterial = m;
+        }
+        foreach (float x in new[] { -0.034f, 0.034f })
+        {
+            Part(PrimitiveType.Cylinder, new Vector3(x, 0f, 0.01f), new Vector3(90f, 0f, 0f), new Vector3(0.042f, 0.055f, 0.042f), body);
+            Part(PrimitiveType.Cylinder, new Vector3(x, 0f, 0.07f), new Vector3(90f, 0f, 0f), new Vector3(0.048f, 0.008f, 0.048f), body);
+            Part(PrimitiveType.Cylinder, new Vector3(x, 0f, 0.079f), new Vector3(90f, 0f, 0f), new Vector3(0.036f, 0.002f, 0.036f), glass);
+            Part(PrimitiveType.Cylinder, new Vector3(x, 0f, -0.055f), new Vector3(90f, 0f, 0f), new Vector3(0.034f, 0.012f, 0.034f), rubber);
+            Part(PrimitiveType.Cube, new Vector3(x * 1.25f, -0.004f, -0.025f), Vector3.zero, new Vector3(0.012f, 0.03f, 0.04f), body);
+        }
+        Part(PrimitiveType.Cube, new Vector3(0f, 0.008f, -0.01f), Vector3.zero, new Vector3(0.03f, 0.016f, 0.05f), body);
+        Part(PrimitiveType.Cylinder, new Vector3(0f, 0.018f, -0.03f), new Vector3(90f, 0f, 0f), new Vector3(0.018f, 0.008f, 0.018f), rubber);
+        return root;
     }
 
     // ── 만들기 ──────────────────────────────────────────
@@ -132,6 +201,7 @@ public class FirstPersonCommanderBody : MonoBehaviour
                     mats[i] = ToUrp(mats[i], lit);
             r.sharedMaterials = mats;
         }
+        CommanderOutfit.Apply(go, castShadows: false);   // 가죽 재킷·장갑, 후두 마이크·훈장 (모자·헤드셋은 머리와 함께 숨음)
 
         _chest = FindExact(_root, "Bone.002");
         Transform head = FindExact(_root, "Bone.025") ?? FindExact(_root, "Bone.024");
@@ -149,6 +219,7 @@ public class FirstPersonCommanderBody : MonoBehaviour
         var b = MakeArm("Bone.005", "Bone.007", "Bone.009");
         if (a != null && b != null) { if (a.side > 0f) { _armR = a; _armL = b; } else { _armR = b; _armL = a; } }
 
+        _bino = BuildBinoculars();
         _built = true;
     }
 

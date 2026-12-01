@@ -48,6 +48,16 @@ public static class GameFlowBootstrap
             Object.FindObjectOfType<FirstPersonCommanderBody>() == null)
             new GameObject("FirstPersonCommanderBody").AddComponent<FirstPersonCommanderBody>();
 
+        // 성능: 지형 GPU 인스턴싱·나무 그리는 거리·지형 그림자
+        if (Object.FindObjectOfType<MissionManager>() != null &&
+            Object.FindObjectOfType<RuntimePerformanceTuner>() == null)
+            new GameObject("RuntimePerformanceTuner").AddComponent<RuntimePerformanceTuner>();
+
+        // 전차장 해치: 휠로 큐폴라 밖 ↔ 안 (안에서는 관측창으로 보고 소리가 먹먹해짐)
+        if (Object.FindObjectOfType<MissionManager>() != null &&
+            Object.FindObjectOfType<CommanderHatch>() == null)
+            new GameObject("CommanderHatch").AddComponent<CommanderHatch>();
+
         // 티거 포신의 격파 표시 링 (적 전차를 잡을 때마다 하나씩)
         if (Object.FindObjectOfType<MissionManager>() != null)
             BarrelKillRings.Attach(GameObject.FindWithTag("Player"));

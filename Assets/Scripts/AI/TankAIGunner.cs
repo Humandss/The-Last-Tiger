@@ -16,6 +16,14 @@ public class TankAIGunner : TankGunner
     private Vector3 aimTargetPos;
     private bool isAiming = false;
 
+    // 포수 실력 (TankAIController가 난이도 AIProfile에 따라 정함)
+    /// <summary>거리 눈대중 오차 (비율, +면 실제보다 멀게 봄 → 표적 위로 넘어감)</summary>
+    public float RangeErrorFrac { get; set; }
+    /// <summary>탄착 분산 배율</summary>
+    public float DispersionMul { get; set; } = 1f;
+    /// <summary>지금까지 쏜 발수 (쏠 때마다 거리 오차를 고치는 데 씀)</summary>
+    public int ShotCount { get; private set; }
+
     protected override void Awake()
     {
         base.Awake();
@@ -85,6 +93,13 @@ public class TankAIGunner : TankGunner
         }
     
         Vector3 shotDir = GetDispersionShotDirection();
+        // 난이도별 분산: 포신 방향에서 벗어난 각도를 배율만큼 늘이거나 줄임
+        if (!Mathf.Approximately(DispersionMul, 1f))
+        {
+            Vector3 f = gunPitch.forward;
+            shotDir = Quaternion.SlerpUnclamped(Quaternion.identity, Quaternion.FromToRotation(f, shotDir), Mathf.Max(0f, DispersionMul)) * f;
+        }
+        ShotCount++;
         AmmoType type = loaderFunc.GetLoadedAmmoType();
         fireController.FireProjectile(shotDir, type);
         soundController.PlayGunFireClips();
@@ -106,7 +121,7 @@ public class TankAIGunner : TankGunner
 
         rangeMeters = Vector3.ProjectOnPlane(
             aimTargetPos - gunPitch.position, Vector3.up).magnitude;
-        rangeMeters = Mathf.Clamp(rangeMeters, 5f, 5000f);
+        rangeMeters = Mathf.Clamp(rangeMeters * (1f + RangeErrorFrac), 5f, 5000f);   // 포수가 눈대중으로 잰 거리
 
         if (!TrySolvePitchForRange(out float pitchDeg)) return;
         pitchTargetLocalX = Mathf.Clamp(-pitchDeg, pitchLimits.x, pitchLimits.y);

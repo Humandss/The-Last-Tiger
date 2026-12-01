@@ -78,7 +78,10 @@ public class TitleScreenUI : MonoBehaviour
     private AudioSource       _music;
     private AudioSource       _bgm;
     private bool              _busyLeaving;   // 출격 시작 후 (음악 페이드인 중지)
-    private readonly List<CanvasGroup> _departFade = new List<CanvasGroup>();   // 출격 연출 때 먼저 사라질 글자·메뉴
+    private readonly List<CanvasGroup> _departFade = new List<CanvasGroup>();
+    // 전시용 사진: F12 → 제목(로고·부제)만 남기고 메뉴·안내·부대 표기를 숨긴 채 화면을 저장 (프로젝트 폴더/Exhibition)
+    private readonly List<GameObject> _hideForShot = new List<GameObject>();
+    private bool _shooting;   // 출격 연출 때 먼저 사라질 글자·메뉴
     private RectTransform     _scene;        // 켄 번스 대상(배경 레이어 묶음)
     private RawImage          _sky;
     private Image             _flash;
@@ -116,6 +119,18 @@ public class TitleScreenUI : MonoBehaviour
         Cursor.visible   = true;
 
         RuntimeUIKit.EnsureEventSystem();
+        // 게임을 처음 켰으면(도입부가 나올 차례) 음악은 도입부 카드가 시작될 때 켬
+        if (TitlePrologue.Played) StartTitleAudio();
+        BuildTextures();
+        Build();
+        _nextFlashAt = Time.unscaledTime + Random.Range(2f, 4f);
+    }
+
+    private bool _audioStarted;
+    private void StartTitleAudio()
+    {
+        if (_audioStarted) return;
+        _audioStarted = true;
         var bgm = bgmClip != null ? bgmClip : Resources.Load<AudioClip>(ResDir + "title_bgm");
         if (bgm != null)
         {
@@ -136,9 +151,6 @@ public class TitleScreenUI : MonoBehaviour
             _music.Play();
             StartCoroutine(FadeInMusic(2f));
         }
-        BuildTextures();
-        Build();
-        _nextFlashAt = Time.unscaledTime + Random.Range(2f, 4f);
     }
 
     private void OnDestroy()
@@ -173,6 +185,16 @@ public class TitleScreenUI : MonoBehaviour
     private IEnumerator Start()
     {
         _cg.alpha = 0f;
+        // 게임을 켠 뒤 처음이면: 제목 → 도입부 카드 4장 (TitlePrologue). 끝나면 그 화면이 걷히며 타이틀이 밝아짐
+        var prologue = TitlePrologue.PlayOnce();
+        if (prologue != null)
+        {
+            while (prologue != null && !prologue.CardsStarted && !prologue.ReadyForTitle) yield return null;
+            StartTitleAudio();   // 음악은 도입부 카드가 시작되면서
+            while (prologue != null && !prologue.ReadyForTitle) yield return null;
+            if (_stage != null) _stage.RestartClock();   // 3D 무대 연출을 타이틀이 보일 때부터
+        }
+        StartTitleAudio();
         float t = 0f;
         while (t < fadeIn)
         {
@@ -197,6 +219,7 @@ public class TitleScreenUI : MonoBehaviour
             _hintText.color = new Color(RuntimeUIKit.Dim.r, RuntimeUIKit.Dim.g, RuntimeUIKit.Dim.b, a);
         }
 
+        if (Input.GetKeyDown(KeyCode.F12) && !_shooting) StartCoroutine(CaptureTitleOnly());
         if (_busy || (_manual != null && _manual.IsOpen)) return;
         _menu.HandleInput();
     }
@@ -469,7 +492,7 @@ public class TitleScreenUI : MonoBehaviour
         else
         {
             ui.anchoredPosition = new Vector2(150f, -150f);
-            LeftText(ui, unitLine, 20, RuntimeUIKit.Dim, 0f, 40f);
+            _hideForShot.Add(LeftText(ui, unitLine, 20, RuntimeUIKit.Dim, 0f, 40f).gameObject);
 
             // 로고 이미지(Resources/Title/title_logo)가 있으면 글자 대신 사용
             var logoTex = Resources.Load<Texture2D>(ResDir + "title_logo");
@@ -506,12 +529,14 @@ public class TitleScreenUI : MonoBehaviour
         rr.anchoredPosition = new Vector2(0f, -245f - yOff);
         rule.GetComponent<Image>().color = new Color(RuntimeUIKit.Accent.r, RuntimeUIKit.Accent.g, RuntimeUIKit.Accent.b, 0.5f);
         rule.GetComponent<Image>().raycastTarget = false;
+        _hideForShot.Add(rule);
 
         // 메뉴 버튼 (MenuButton은 중앙 앵커라 UI 박스 안에서 위치 계산)
         var menuBox = NewRect("Menu", ui);
         menuBox.anchorMin = menuBox.anchorMax = menuBox.pivot = new Vector2(0f, 1f);
         menuBox.sizeDelta = new Vector2(420f, 300f);
         menuBox.anchoredPosition = new Vector2(0f, -264f - yOff);
+        _hideForShot.Add(menuBox.gameObject);
 
         _menu.Add(RuntimeUIKit.AddMenuButton(menuBox, "출  격",    new Vector2(0f,  110f), OnStart,  38, 420f, 64f, leftAligned: true));
         _menu.Add(RuntimeUIKit.AddMenuButton(menuBox, "조작 교범", new Vector2(0f,   44f), OnManual, 30, 420f, 58f, leftAligned: true));
@@ -523,11 +548,35 @@ public class TitleScreenUI : MonoBehaviour
         bottom.anchorMin = bottom.anchorMax = bottom.pivot = new Vector2(0f, 0f);
         bottom.sizeDelta = new Vector2(1400f, 90f);
         bottom.anchoredPosition = new Vector2(_keyArtMode ? 290f : 150f, 60f);   // 메뉴 왼쪽 줄에 맞춤
+        _hideForShot.Add(bottom.gameObject);
 
         LeftText(bottom, "※ 전투 중 V 키를 누른 채 말하면 승무원에게 음성으로 지휘할 수 있습니다", 20,
             new Color(0.30f, 0.85f, 0.70f, 0.9f), 0f, 30f, anchorBottom: true, y: 40f);
         _hintText = LeftText(bottom, "↑↓ 선택   ·   Enter 결정   ·   마우스 클릭", 18, RuntimeUIKit.Dim,
             0f, 30f, anchorBottom: true, y: 0f);
+    }
+
+    // ── 전시용 사진 (F12) ─────────────────────────────────
+    // 제목(로고·한국어 부제)과 배경만 남기고 찍음. 가로 3840px 이상이 되게 확대 저장(게임 창을 3840×2160으로 두면 그대로 가장 선명).
+    // 저장 위치: 프로젝트 폴더/Exhibition/title_YYYYMMDD_HHMMSS.png
+    private IEnumerator CaptureTitleOnly()
+    {
+        _shooting = true;
+        var was = new List<bool>();
+        foreach (var go in _hideForShot) { was.Add(go != null && go.activeSelf); if (go != null) go.SetActive(false); }
+        yield return null;
+        yield return new WaitForEndOfFrame();
+        string dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Exhibition"));
+        System.IO.Directory.CreateDirectory(dir);
+        string path = System.IO.Path.Combine(dir, "title_" + System.DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png");
+        int super = Mathf.Max(1, Mathf.CeilToInt(3840f / Mathf.Max(1, Screen.width)));
+        ScreenCapture.CaptureScreenshot(path, super);
+        // 저장은 이 프레임 끝에 일어나므로 두 프레임 뒤에 되돌림
+        yield return null;
+        yield return null;
+        for (int i = 0; i < _hideForShot.Count; i++) if (_hideForShot[i] != null) _hideForShot[i].SetActive(was[i]);
+        Debug.Log($"[TitleScreenUI] 전시용 타이틀 사진 저장: {path} ({Screen.width * super}×{Screen.height * super})");
+        _shooting = false;
     }
 
     // ── 런타임 텍스처 ─────────────────────────────────────

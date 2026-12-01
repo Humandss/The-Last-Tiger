@@ -110,7 +110,10 @@ public class IntroCutscene : MonoBehaviour
         Vector3 rimL = turret.InverseTransformPoint(rim);
         Vector3 fwdL = turret.InverseTransformDirection(fwd);
 
-        var hinge = BuildHatch(turret, rim, fwd, Mathf.Min(cupR, 0.27f), out Quaternion lidOpen, out Quaternion lidClosed);
+        // 티거 후기형 큐폴라 뚜껑: 들어 올려 옆으로 돌림 (CupolaHatchLid)
+        var trr = turret.GetComponentInChildren<MeshRenderer>();
+        var lid = CupolaHatchLid.Build(turret, rim, Mathf.Min(cupR, 0.29f), fwd, trr != null ? trr.sharedMaterial : null, "IntroHatchHinge");
+        var hinge = lid.transform;
         var cmd = BuildCommander(turret, fwd, out ArmRig armL, out ArmRig armR, out Transform chest, out Transform head, out Vector3 eyeOffset, out Vector3 hipsOffset);
         Quaternion chestRest = chest != null ? chest.localRotation : Quaternion.identity;
         var bino = BuildBinoculars();
@@ -151,7 +154,7 @@ public class IntroCutscene : MonoBehaviour
             {
                 float open = S(t, 0.55f, 1.35f);
                 float bounce = Mathf.Sin(Mathf.Clamp01((t - 1.35f) / 0.35f) * Mathf.PI) * 0.05f;
-                hinge.localRotation = Quaternion.SlerpUnclamped(lidClosed, lidOpen, open - bounce);
+                lid.Open01 = open + bounce;   // 들어 올려 돌린 뒤 끝에서 살짝 흔들림
             }
             if (cmd != null)
             {
@@ -317,25 +320,6 @@ public class IntroCutscene : MonoBehaviour
         return best;
     }
 
-    private Transform BuildHatch(Transform turret, Vector3 rim, Vector3 fwd, float r, out Quaternion open, out Quaternion closed)
-    {
-        var hinge = new GameObject("IntroHatchHinge").transform;
-        hinge.SetPositionAndRotation(rim + Vector3.up * 0.006f - fwd * r, Quaternion.LookRotation(fwd, Vector3.up));
-        hinge.SetParent(turret, true);
-        closed = hinge.localRotation;
-        open = closed * Quaternion.Euler(-125f, 0f, 0f);   // 뒤로 많이 젖힘
-        hinge.localRotation = closed;
-        var lid = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-        lid.name = "Lid";
-        Destroy(lid.GetComponent<Collider>());
-        lid.transform.SetParent(hinge, false);
-        lid.transform.localPosition = new Vector3(0f, 0f, r);
-        lid.transform.localScale = new Vector3(r * 1.96f, 0.008f, r * 1.96f);
-        var tr = turret.GetComponentInChildren<MeshRenderer>();
-        if (tr != null) lid.GetComponent<MeshRenderer>().sharedMaterial = tr.sharedMaterial;
-        return hinge;
-    }
-
     private static readonly string[] WeaponMeshes =
         { "Flammenwerfer", "K98", "Luger_P08", "MG42", "MP40", "Panzerfaust_launcher", "PanzerSchreck", "STG44" };
 
@@ -358,6 +342,7 @@ public class IntroCutscene : MonoBehaviour
                 if (mats[i] != null && lit != null && !mats[i].shader.name.StartsWith("Universal Render Pipeline")) mats[i] = ToUrp(mats[i], lit);
             rr.sharedMaterials = mats;
         }
+        CommanderOutfit.Apply(go);   // 티거 300호 전차장 차림
         var root = go.transform;
         root.SetPositionAndRotation(Vector3.zero, Quaternion.LookRotation(fwd, Vector3.up));
         chest = FindExact(root, "Bone.002");
@@ -436,7 +421,7 @@ public class IntroCutscene : MonoBehaviour
     }
 
     /// <summary>눈 위치 주변(±0.9m)에서 포탑 메시 콜라이더에 위에서 광선을 쏴, 가장 높이 솟은 부분(큐폴라 윗면)의 중심·높이·반지름을 구함</summary>
-    private static bool FindCupola(Transform tank, Vector3 eye, out Vector3 top, out float radius)
+    public static bool FindCupola(Transform tank, Vector3 eye, out Vector3 top, out float radius)
     {
         top = eye; radius = 0.31f;
         var cols = new List<MeshCollider>();

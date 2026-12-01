@@ -74,8 +74,12 @@ public class TankAIController : MonoBehaviour
 
     private ModuleManager moduleManager;
 
+    /// <summary>켜져 있는 적 전차 목록 (포탄의 근처 통보가 씬 전체를 뒤지지 않게)</summary>
+    public static readonly System.Collections.Generic.List<TankAIController> Active = new System.Collections.Generic.List<TankAIController>();
+
     private void OnEnable()
     {
+        if (!Active.Contains(this)) Active.Add(this);
         moduleManager = GetComponent<ModuleManager>();
         if (moduleManager != null)
             moduleManager.OnTankDestroyed += Die;
@@ -85,12 +89,14 @@ public class TankAIController : MonoBehaviour
     }
     private void OnDisable()
     {
+        Active.Remove(this);
         Alive.Remove(this);
         if (moduleManager != null)
             moduleManager.OnTankDestroyed -= Die;
     }
     private void Awake()
     {
+        if (GetComponent<EnemyEngineAudio>() == null) gameObject.AddComponent<EnemyEngineAudio>();   // 적 전차 엔진·궤도 소리
         if (player == null)
         {
             var playerGo = GameObject.FindWithTag("Player");
@@ -383,11 +389,18 @@ public class TankAIController : MonoBehaviour
 
     private void UpdateSearch()
     {
-        // 포는 마지막으로 본 곳을 계속 겨눔
+        // 포는 마지막으로 본 곳을 겨눔. 단, 그곳이 가까워지거나(35m 안) 차체 옆·뒤로 넘어가면 정면을 겨눔
+        // (가 보는 중에 그 지점을 지나치면 포탑이 뒤로 휙 돌아가던 문제)
         if (gunner != null && !gunner.IsGunnerDead())
         {
-            ShellData shellData = (loader as ITankLoader)?.GetLoadedShell();
-            gunner.SetAimTarget(lastSeenPlayerPos + Vector3.up * 1.5f, shellData);
+            Vector3 to = lastSeenPlayerPos - transform.position; to.y = 0f;
+            bool stillAhead = to.magnitude > 35f && Vector3.Dot(to.normalized, Flat(transform.forward)) > -0.2f;
+            if (stillAhead || !searchMoving)
+            {
+                ShellData shellData = (loader as ITankLoader)?.GetLoadedShell();
+                gunner.SetAimTarget(lastSeenPlayerPos + Vector3.up * 1.5f, shellData);
+            }
+            else AimTurretForward();
         }
 
         if (Time.time < searchHoldUntil) return;                       // ① 기다림
@@ -494,26 +507,71 @@ public class TankAIController : MonoBehaviour
         return angle < effectiveFov * 0.5f;
     }
 
+    // 플레이어 속도: 플레이어 전차는 물리 없이 위치를 직접 옮겨서 Rigidbody 속도가 늘 0 → 위치 변화로 잼
+    private Vector3 _playerPrevPos, _playerVel;
+    private float _playerPrevTime = -1f;
+    private const float AimHeight = 1.4f;   // 표적 중앙(차체 가운데 높이)을 겨눔. 기준점은 궤도 바닥이라 그대로 겨누면 발밑에 맞았음
+
+    // 포수 거리 눈대중: 표적을 새로 잡으면(6초 넘게 안 겨눴으면) 난이도만큼 틀린 거리로 시작,
+    // 보고 있는 동안 rangeLearnTime마다 오차가 절반으로, 한 발 쏠 때마다 탄착을 보고 correctionPerShot만큼 고침
+    private float _rangeErr, _lastAimAt = -99f;
+    private int _seenShots;
+
+    private void UpdateGunnerSkill()
+    {
+        if (gunner == null || profile == null) return;
+        float now = Time.time, dt = now - _lastAimAt;
+        if (dt > 6f)
+        {
+            float pct = Mathf.Max(0f, profile.rangeErrorPercent) * 0.01f;
+            _rangeErr = (UnityEngine.Random.value < 0.5f ? -1f : 1f) * pct * UnityEngine.Random.Range(0.5f, 1f);
+            _seenShots = gunner.ShotCount;
+        }
+        else if (profile.rangeLearnTime > 0.01f)
+            _rangeErr *= Mathf.Pow(0.5f, dt / profile.rangeLearnTime);
+        if (gunner.ShotCount != _seenShots)
+        {
+            _seenShots = gunner.ShotCount;
+            float c = Mathf.Clamp01(profile.correctionPerShot);
+            _rangeErr = _rangeErr * (1f - c) + UnityEngine.Random.Range(-1f, 1f) * profile.rangeErrorPercent * 0.01f * 0.15f * (1f - c);
+        }
+        _lastAimAt = now;
+        gunner.RangeErrorFrac = _rangeErr;
+        gunner.DispersionMul = Mathf.Max(0.1f, profile.dispersionMul);
+    }
+
     private void AimTurretAtPlayer()
     {
-        Vector3 targetPos = player.position;
+        UpdateGunnerSkill();
+        Vector3 targetPos = player.position + Vector3.up * AimHeight;
+        ShellData shellData = (loader as ITankLoader).GetLoadedShell();
 
-        if (profile.useLeadTarget)
+        // 플레이어 속도 추정 (부드럽게)
+        float now = Time.time;
+        if (_playerPrevTime > 0f && now - _playerPrevTime > 1e-3f)
         {
-            Rigidbody playerRb = player.GetComponent<Rigidbody>();
-            float dist = Vector3.Distance(turret.position, player.position);
-            float tof = dist / 800f;
-            if (playerRb != null) targetPos += playerRb.velocity * tof;
+            Vector3 v = (player.position - _playerPrevPos) / (now - _playerPrevTime);
+            v.y = 0f;
+            _playerVel = Vector3.Lerp(_playerVel, v, 1f - Mathf.Exp(-4f * (now - _playerPrevTime)));
+        }
+        _playerPrevPos = player.position; _playerPrevTime = now;
+
+        // 리드 사격: 탄이 날아가는 동안 표적이 움직일 거리만큼 앞을 겨눔 (공기 저항으로 평균 속도는 포구 속도의 약 92%)
+        if (profile.useLeadTarget && shellData != null)
+        {
+            float dist = Vector3.Distance(turret.position, targetPos);
+            float tof = dist / Mathf.Max(100f, shellData.muzzleVelocity * 0.92f);
+            targetPos += _playerVel * tof;
         }
 
-        ShellData shellData = (loader as ITankLoader).GetLoadedShell();
         gunner.SetAimTarget(targetPos, shellData);
     }
 
     private void UpdateSuspicionAim()
     {
-        if (!useSuspicionReaction) return;
-        if (Time.time > suspiciousUntil) return;
+        // 경계할 곳이 없으면 포탑을 차체 정면으로 되돌림.
+        // (예전에는 마지막으로 겨눈 지점 — 놓친 적 자리·근처 탄착점 — 을 계속 겨눠서, 전차가 지나쳐 가면 포탑이 뒤로 돌아갔음)
+        if (!useSuspicionReaction || Time.time > suspiciousUntil) { AimTurretForward(); return; }
         if (gunner == null || gunner.IsGunnerDead()) return;
 
         Vector3 aimPos = suspiciousPoint + Vector3.up * suspicionAimHeight;
@@ -545,12 +603,26 @@ public class TankAIController : MonoBehaviour
        // Debug.Log($"[AI Suspicion] {name} registered point={suspiciousPoint} until={suspiciousUntil:0.00}");
     }
 
+    /// <summary>포탑을 차체 정면(300m 앞, 수평)으로 되돌림</summary>
+    private void AimTurretForward()
+    {
+        if (gunner == null || gunner.IsGunnerDead()) return;
+        Vector3 f = Flat(transform.forward);
+        ShellData shellData = (loader as ITankLoader)?.GetLoadedShell();
+        gunner.SetAimTarget(transform.position + f * 300f + Vector3.up * 1.8f, shellData);
+    }
+
+    private static Vector3 Flat(Vector3 v) { v.y = 0f; return v.sqrMagnitude > 1e-6f ? v.normalized : Vector3.forward; }
+
     private void ClearSuspicion()
     {
         suspiciousUntil = -999f;
     }
 
-    public void OnNearbyShell(int shellId, Vector3 shellWorldPos)
+    public void OnNearbyShell(int shellId, Vector3 shellWorldPos) => OnNearbyShell(shellId, shellWorldPos, Vector3.zero);
+
+    /// <param name="shellDir">포탄이 날아가던 방향. 있으면 포탄이 떨어진 곳이 아니라 날아온 쪽(쏜 곳)을 경계함</param>
+    public void OnNearbyShell(int shellId, Vector3 shellWorldPos, Vector3 shellDir)
     {
         //Debug.Log($"[AI React] {name} received shell={shellId} pos={shellWorldPos}");
 
@@ -580,7 +652,9 @@ public class TankAIController : MonoBehaviour
         lastNearbyShellId = shellId;
         lastNearbyShellReactTime = now;
 
-        RegisterNearbyShellSuspicion(shellWorldPos);
+        // 포탄이 날아온 쪽을 경계: 내 자리에서 포탄 진행 반대 방향으로 300m (플레이어 포탄이 뒤에 떨어져도 뒤를 보지 않게)
+        Vector3 back = -shellDir; back.y = 0f;
+        RegisterNearbyShellSuspicion(back.sqrMagnitude > 1e-4f ? transform.position + back.normalized * 300f : shellWorldPos);
     }
 
     private bool ShouldRetreat()

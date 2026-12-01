@@ -139,6 +139,34 @@ def round_():
     return m
 
 
+def projectile_122():
+    """IS-2 122mm 탄두 BR-471 (분리 장전: 탄두만). 실제 비율 지름 0.122 · 길이 0.49m → 정규화(지름 1, 길이 1, z)
+    끝이 뾰족한 철갑탄두, 아래쪽 구리 탄대"""
+    m = Mesh()
+    prof = [(0.0, 0.0), (0.058, 0.0), (0.061, 0.01), (0.061, 0.25), (0.059, 0.3), (0.053, 0.35),
+            (0.043, 0.4), (0.03, 0.44), (0.016, 0.47), (0.0, 0.49)]
+    m.lathe("Map_Shell", (0, 0, 0), prof, n=14)
+    for k in range(len(m.tris)):
+        mm, tri = m.tris[k]
+        m.tris[k] = (mm, tuple(rot(p, 90, 0, 0) for p in tri))
+    m.cylinder("Map_Brass", (0, 0, 0.035), 0.0635, 0.028, n=14, rx=90)              # 구리 탄대
+    normalize(m)
+    m.write("Projectile122")
+    return m
+
+
+def charge_122():
+    """IS-2 122mm 장약 (분리 장전: 황동 탄피 안의 장약, 122×785R). 지름 약 0.155 · 길이 0.785m → 정규화"""
+    m = Mesh()
+    m.cylinder("Map_Brass", (0, 0, 0), 0.0775, 0.785, n=14, rx=90)                 # 탄피
+    m.cylinder("Map_Brass", (0, 0, 0), 0.084, 0.014, n=14, rx=90)                  # 바닥 테
+    m.cylinder("Map_Iron", (0, 0, 0.772), 0.071, 0.016, n=14, rx=90)               # 입구 마개 (탄두 없이 막아 둠)
+    m.cylinder("Map_Iron", (0, 0, -0.004), 0.02, 0.008, n=8, rx=90)                # 뇌관
+    normalize(m)
+    m.write("Charge122")
+    return m
+
+
 def ammo_frame():
     """탄약 선반 틀만 (모서리 12개 + 받침 가로대). 정규화 상자에 맞춤 — 포탄은 뷰어가 실제 크기로 채움"""
     m = Mesh()
@@ -287,12 +315,12 @@ def track():
 
 if __name__ == "__main__":
     os.makedirs(V.OUT, exist_ok=True)
-    made = [(crew, 30), (ammo_rack, 35), (round_, 40), (ammo_frame, 35), (engine, 35), (fuel_tank, 35), (transmission, 30), (breech, 40), (barrel, 40), (track, 70), (turret_ring, 30)]
+    made = [(crew, 30), (ammo_rack, 35), (round_, 40), (ammo_frame, 35), (engine, 35), (fuel_tank, 35), (transmission, 30), (breech, 40), (barrel, 40), (track, 70), (turret_ring, 30), (projectile_122, 40), (charge_122, 40)]
     from PIL import Image
     tiles = []
     for fn, yaw in made:
         mm = fn(); V.preview(mm, "x_" + fn.__name__, yaw=yaw, pitch=22, size=360); tiles.append("x_" + fn.__name__)
-    sheet = Image.new("RGB", (4 * 360, 3 * 360), (150, 165, 175))
+    sheet = Image.new("RGB", (4 * 360, 4 * 360), (150, 165, 175))
     base = os.path.dirname(__file__)
     for i, n in enumerate(tiles):
         p = os.path.join(base, f"preview_{n}.png")

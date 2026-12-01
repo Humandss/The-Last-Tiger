@@ -21,10 +21,34 @@ public class PlayerCrewManager : TankCrewManagerBase
     private ModuleType suppressingCrewType = ModuleType.Commander;
     private float playerSuppressionEndsAt = -1f;
     private int suppressionCount = 0;
+
+    // ── 구급상자: 한 판에 3번. 부상(Damaged)한 승무원만 체력 100으로 되돌림. 죽은 승무원은 못 살림 ──
+    private const int MaxMedkitCount = 3;
+    private int medkitUsed = 0;
+    public int MaxMedkits => MaxMedkitCount;
+    public int MedkitsLeft => Mathf.Max(0, MaxMedkitCount - medkitUsed);
+
+    public bool CanUseMedkit(ModuleType crewType)
+    {
+        if (MedkitsLeft <= 0) return false;
+        ModuleDamageController m = GetCrewModuleByType(crewType);
+        return m != null && !IsDestroyed(m) && m.State == ModuleState.Damaged;
+    }
+
+    public bool UseMedkit(ModuleType crewType)
+    {
+        if (!CanUseMedkit(crewType)) return false;
+        GetCrewModuleByType(crewType).RepairToFull();
+        medkitUsed++;
+        ApplyPlayerAssignments();
+        return true;
+    }
     private const int MaxSuppressionCount = 3;
 
     [Header("Fire Suppression")]
     [SerializeField] private float suppressionDuration = 10f;
+    // 플레이어 화재 진압은 4초 (씬에 저장된 값 10초 대신. 씬을 다시 저장해도 덮이지 않게 코드에서 정함)
+    private float SuppressionTime => 4f;
 
     private ModuleType movingCrewType = ModuleType.Commander;
     private ModuleType movingTargetSeat = ModuleType.Commander;
@@ -323,11 +347,11 @@ public class PlayerCrewManager : TankCrewManagerBase
     private IEnumerator CoFireSuppression(ModuleType crewType)
     {
         suppressingCrewType = crewType;
-        playerSuppressionEndsAt = CrewNow + suppressionDuration;
+        playerSuppressionEndsAt = CrewNow + SuppressionTime;
 
         ApplyPlayerAssignments();
 
-        yield return WaitCrew(suppressionDuration);
+        yield return WaitCrew(SuppressionTime);
 
         ModuleDamageController crewModule = GetCrewModuleByType(crewType);
         if (!IsDestroyed(crewModule) && moduleManager != null && moduleManager.IsOnFire)

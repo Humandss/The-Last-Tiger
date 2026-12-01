@@ -18,6 +18,8 @@ public class CameraController : MonoBehaviour
     [SerializeField] private bool hideCursorWhileZooming = true;
     [SerializeField] private bool lockCursorWhenNotZooming = true;
     [SerializeField] private bool hideCursorWhenNotZooming = true;
+    [Tooltip("해치 안(큐폴라 관측창)에서 확대할 때의 배율. 관측창에 눈을 바짝 대고 보는 정도")]
+    [SerializeField] private float cupolaZoomMag = 2.2f;
     private bool isZooming;
     private int zoomIndex = 1;
     private float targetFov;
@@ -124,10 +126,14 @@ public class CameraController : MonoBehaviour
             RefreshCursorState();
         }
 
-        bool canWheel = !wheelOnlyWhileZooming || isZooming;
+        bool inCupola = CommanderHatch.Inside01 > 0.5f;
+        bool canWheel = (!wheelOnlyWhileZooming || isZooming) && !inCupola;   // 해치 안에선 배율 고정, 휠은 해치 여닫기
+        WheelDownAtMinZoom = false;
         if (canWheel)
         {
             float wheel = Input.mouseScrollDelta.y;
+            // 쌍안경이 이미 가장 낮은 배율인데 휠을 더 내림 → 해치 안으로 내려가라는 뜻 (CommanderHatch가 봄)
+            if (wheel < -0.01f && zoomIndex == 0 && isZooming) WheelDownAtMinZoom = true;
             if (wheel > 0.01f)
                 zoomIndex = Mathf.Clamp(zoomIndex + 1, 0, zoomMagnifications.Length - 1);
             else if (wheel < -0.01f)
@@ -135,7 +141,8 @@ public class CameraController : MonoBehaviour
         }
 
         targetFov = isZooming
-            ? Mathf.Clamp(baseFov / Mathf.Max(1f, GetCurrentZoomMag()), minFovClamp, maxFovClamp)
+            && ZoomViewActive
+            ? Mathf.Clamp(baseFov / Mathf.Max(1f, inCupola ? cupolaZoomMag : GetCurrentZoomMag()), minFovClamp, maxFovClamp)
             : Mathf.Clamp(baseFov, minFovClamp, maxFovClamp);
     }
 
@@ -301,6 +308,13 @@ public class CameraController : MonoBehaviour
     }
 
     public bool IsZooming => isZooming;
+    /// <summary>이번 프레임: 쌍안경 최저 배율에서 휠을 더 내림 (해치 안으로 내려감)</summary>
+    public bool WheelDownAtMinZoom { get; private set; }
+    /// <summary>
+    /// 확대 화면이 실제로 켜져 있음. 밖에서는 1인칭 전차장이 쌍안경을 눈까지 들어 올린 뒤에야 켜짐
+    /// (IsZooming = 확대하려는 뜻, 팔이 쌍안경을 들기 시작함). 해치 안이거나 1인칭 몸이 없으면 바로
+    /// </summary>
+    public bool ZoomViewActive => isZooming && (CommanderHatch.Inside01 > 0.5f || FirstPersonCommanderBody.BinocularsAtEyes);
     public Camera Cam => commanderCam;
     public float BaseFov => baseFov; // WreckEffectManager 줌 배율 계산용
 
@@ -309,7 +323,7 @@ public class CameraController : MonoBehaviour
     {
         get
         {
-            if (!isZooming || commanderCam == null) return 0f;
+            if (!ZoomViewActive || commanderCam == null) return 0f;
             float maxMag = GetMaxZoomMag();
             float curMag = Mathf.Max(1f, baseFov / Mathf.Max(0.001f, commanderCam.fieldOfView));
             return Mathf.Clamp01(Mathf.InverseLerp(1f, maxMag, curMag));

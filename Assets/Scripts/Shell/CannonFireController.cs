@@ -12,7 +12,8 @@ public class CannonFireController : FireController
 
     private void TriggerShotShake()
     {
-        if (cameraShotShake) cameraShotShake.TriggerShake(cameraShakeIntensity);
+        // 해치 안에서는 포탑 강철을 통해 충격이 몸으로 그대로 전해져 더 크게 흔들림 (밖 1배 → 안 1.6배)
+        if (cameraShotShake) cameraShotShake.TriggerShake(cameraShakeIntensity * (1f + 0.6f * CommanderHatch.Inside01));
     }
 
     public sealed override void FireProjectile(Vector3 dir, AmmoType type)

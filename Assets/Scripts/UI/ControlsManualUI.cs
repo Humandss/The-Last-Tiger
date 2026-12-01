@@ -179,7 +179,7 @@ public class ControlsManualUI : MonoBehaviour
         _panelRect.anchorMin        = new Vector2(0.5f, 0.5f);
         _panelRect.anchorMax        = new Vector2(0.5f, 0.5f);
         _panelRect.pivot            = new Vector2(0.5f, 0.5f);
-        _panelRect.sizeDelta        = new Vector2(1040f, 800f);
+        _panelRect.sizeDelta        = new Vector2(1100f, 900f);
         _panelRect.anchoredPosition = Vector2.zero;
 
         BuildManualPanel();
@@ -201,17 +201,19 @@ public class ControlsManualUI : MonoBehaviour
         Color body = bodyColor;
         Color dim  = headerDimColor;
 
-        AddManualBorder(prect, 1000f, 760f, new Color(accentColor.r, accentColor.g, accentColor.b, 0.5f));
+        // 배치 (테두리 1060×860, 가운데 기준): 위 제목 → 1줄(차체·주포) → 2줄(장전·시점) → 구분선 → 3줄(내부·음성) → 안내
+        // 가운데 정렬 글이라 한 줄이 길면 양옆으로 넘침 → 줄은 짧게, 칸 가운데는 ±265 (칸 너비 500)
+        AddManualBorder(prect, 1060f, 860f, new Color(accentColor.r, accentColor.g, accentColor.b, 0.5f));
 
         AddManualText(prect, "기밀 · 제505중전차대대 — 기갑 승무원 제식 교범", dim,
                       baseFontSize - 8, TextAnchor.UpperCenter,
-                      new Vector2(0f, 345f), new Vector2(940f, 26f));
+                      new Vector2(0f, 400f), new Vector2(1000f, 26f));
 
         AddManualText(prect, "Panzerkampfwagen VI Tiger    교범", accentColor,
                       baseFontSize + 4, TextAnchor.UpperCenter,
-                      new Vector2(0f, 315f), new Vector2(940f, 44f), bold: true);
+                      new Vector2(0f, 370f), new Vector2(1000f, 44f), bold: true);
 
-        AddManualDivider(prect, new Vector2(0f, 278f), 940f, accentColor);
+        AddManualDivider(prect, new Vector2(0f, 330f), 1000f, accentColor);
 
         string hull =
             $"<b><color={K}>차체 기동</color></b>\n" +
@@ -236,30 +238,39 @@ public class ControlsManualUI : MonoBehaviour
             $"<color={K}>R</color>   직전 탄종 재장전";
 
         string view =
-            $"<b><color={K}>시점</color></b>\n" +
-            $"<color={K}>우클릭</color>   조준경 줌\n" +
-            $"<color={K}>Tab</color>   전차 내부 상태";
+            $"<b><color={K}>시점 · 해치</color></b>\n" +
+            $"<color={K}>우클릭</color>   쌍안경 · 관측창 확대\n" +
+            $"<color={K}>휠 ↓</color>   해치 안으로 · 몸 숙이기\n" +
+            $"<color={K}>휠 ↑</color>   해치 밖으로\n" +
+            $"<color={K}>쌍안경 중 휠</color>   배율 조절";
 
-        AddManualText(prect, hull, body, baseFontSize - 4, TextAnchor.UpperCenter,
-                      new Vector2(-330f, 220f), new Vector2(400f, 150f));
-        AddManualText(prect, gun, body, baseFontSize - 4, TextAnchor.UpperCenter,
-                      new Vector2(330f, 220f), new Vector2(400f, 190f));
-        AddManualText(prect, load, body, baseFontSize - 4, TextAnchor.UpperCenter,
-                      new Vector2(-330f, -35f), new Vector2(400f, 120f));
-        AddManualText(prect, view, body, baseFontSize - 4, TextAnchor.UpperCenter,
-                      new Vector2(330f, -35f), new Vector2(400f, 90f));
+        string crew =
+            $"<b><color={K}>전차 내부</color></b>\n" +
+            $"<color={K}>Tab</color>   승무원·부품 상태\n" +
+            $"<color={K}>승무원 클릭</color>   치료 · 교대 · 소화\n" +
+            $"<color={K}>부품 클릭</color>   수리 지정";
 
-        AddManualDivider(prect, new Vector2(0f, -185f), 940f, dim);
+        const float L = -265f, R = 265f;
+        int fs = baseFontSize - 4;
+        AddManualText(prect, hull, body, fs, TextAnchor.UpperCenter, new Vector2(L, 300f), new Vector2(500f, 180f));
+        AddManualText(prect, gun,  body, fs, TextAnchor.UpperCenter, new Vector2(R, 300f), new Vector2(500f, 240f));
+        AddManualText(prect, load, body, fs, TextAnchor.UpperCenter, new Vector2(L, 45f),  new Vector2(500f, 140f));
+        AddManualText(prect, view, body, fs, TextAnchor.UpperCenter, new Vector2(R, 45f),  new Vector2(500f, 170f));
 
+        AddManualDivider(prect, new Vector2(0f, -150f), 1000f, dim);
+
+        AddManualText(prect, crew, body, fs, TextAnchor.UpperCenter, new Vector2(L, -168f), new Vector2(500f, 140f));
+
+        // 음성 지휘는 짧게만 (선택 기능)
         string voice =
-            $"<b><color={K}>음성 지휘</color></b>   <color=#9A948A>※ 서버 연결 필요</color>\n" +
-            $"<color={K}>V</color> 누르고 말하기   \"포수, 사격\" · \"철갑탄 장전\"";
-        AddManualText(prect, voice, body, baseFontSize - 4, TextAnchor.UpperCenter,
-                      new Vector2(0f, -225f), new Vector2(940f, 60f));
+            $"<b><color={K}>음성 지휘</color></b>  <color=#9A948A>(선택)</color>\n" +
+            $"<color={K}>V</color> 누르고 말하기\n" +
+            $"<color=#9A948A>\"포수, 사격\" · \"철갑탄 장전\"</color>";
+        AddManualText(prect, voice, body, baseFontSize - 6, TextAnchor.UpperCenter, new Vector2(R, -168f), new Vector2(500f, 100f));
 
         _hintText = AddManualText(prect, "▸ ESC 또는 아무 키로 닫기 ◂", dim,
                       baseFontSize - 6, TextAnchor.UpperCenter,
-                      new Vector2(0f, -308f), new Vector2(940f, 64f));
+                      new Vector2(0f, -340f), new Vector2(1000f, 70f));
     }
 
     // ── 단일 리치텍스트 라벨 (pivot 상단 = anchoredPos.y가 글자 상단) ──

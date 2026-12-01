@@ -40,7 +40,8 @@ public class HitDamageVoiceWatcher : MonoBehaviour
             System.Action<ModuleDamageController, DamageType> onHit = (who, type) => _lastHit[who] = type;
             System.Action<ModuleDamageController, ModuleState, ModuleState> onState = (who, prev, next) =>
             {
-                if (next == ModuleState.Healthy || _destroyed) return;
+                // 상태가 나빠질 때만 (수리로 파괴 → 손상이 된 것까지 피격으로 보고 무전을 띄웠음)
+                if (next == ModuleState.Healthy || next <= prev || _destroyed) return;
                 if (!_lastHit.TryGetValue(who, out var t)) return;
                 if (t != DamageType.DirectHit && t != DamageType.Fragment) return;   // 적 포탄 피해만
                 if (!_pending) StartCoroutine(SpeakSoon());

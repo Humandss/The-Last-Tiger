@@ -57,7 +57,8 @@ public class CenterDotOverlay : MonoBehaviour
         if (rootCanvas != null && rootCanvas.enabled == cutscene) rootCanvas.enabled = !cutscene;
         if (cutscene) return;
 
-        bool hide = hideWhileZooming && cameraController != null && cameraController.IsZooming;
+        // 확대하면 쌍안경 조준선이 대신 보여서 숨김. 해치 안(관측창)에서는 쌍안경 화면이 없으니 점을 그대로 둠
+        bool hide = hideWhileZooming && cameraController != null && cameraController.ZoomViewActive && CommanderHatch.Inside01 < 0.4f;
         if (dotGroup != null && dotGroup.activeSelf == hide)
             dotGroup.SetActive(!hide);
 

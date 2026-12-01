@@ -49,10 +49,11 @@ public class ZoomScopeOverlay : MonoBehaviour
             cameraController = FindObjectOfType<CameraController>(true);
         if (cameraController == null || canvasGroup == null) return;
 
-        float t = cameraController.IsZooming ? Mathf.Lerp(0.35f, 1f, cameraController.ZoomAmount01) : 0f;
+        float t = cameraController.ZoomViewActive ? Mathf.Lerp(0.35f, 1f, cameraController.ZoomAmount01) : 0f;   // 쌍안경이 눈에 닿은 뒤
         float targetAlpha = t * maxOverlayAlpha;
         // 컷씬 중엔 우리 쌍안경 화면을 즉시 숨김 (쌍안경을 든 채 컷씬에 들어가도 남지 않게)
         if (BossCutscene.Active || IntroCutscene.Active) { canvasGroup.alpha = 0f; return; }
+        if (CommanderHatch.Inside01 > 0.4f) targetAlpha = 0f;   // 해치 안: 쌍안경이 아니라 관측창으로 봄 (CupolaVisionOverlay)
         canvasGroup.alpha = Mathf.MoveTowards(canvasGroup.alpha, targetAlpha, fadeSpeed * Time.deltaTime);
 
         RefreshLayout(false);

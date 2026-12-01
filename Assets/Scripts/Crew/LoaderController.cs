@@ -89,7 +89,10 @@ public class LoaderController : MonoBehaviour, ITankLoader
 
         if (!isAI && soundController != null)
         {
-            soundController.PlayReload();
+            // 장전 소리는 장전 시간에 맞춰 (끝나는 순간 = 폐쇄기가 닫히는 순간)
+            soundController.PlayReloadTimed(
+                () => (1f - loading01) * Mathf.Max(0.01f, reloadTime * reloadTimeMulSmoothed),
+                reloadTime * reloadTimeMulSmoothed);
             if (type == AmmoType.AP) soundController.PlayAPLoad();
             else if (type == AmmoType.HE) soundController.PlayHELoad();
             else return;
@@ -108,6 +111,7 @@ public class LoaderController : MonoBehaviour, ITankLoader
 
         isLoading = false;
         loading01 = 0.0f;
+        if (!isAI && soundController != null) soundController.StopReload();   // 취소되면 장전 소리도 멈춤
 
         Debug.Log("[Loader] CeaseAction (reload canceled)");
     }
@@ -143,6 +147,9 @@ public class LoaderController : MonoBehaviour, ITankLoader
     {
         return loadedShell;
     }
+
+    /// <summary>지금 장전 중인(또는 마지막으로 고른) 탄 종류 — 실내 장전수가 들 탄 색을 고름</summary>
+    public AmmoType LoadingAmmoType => LastSelectedAmmo;
 
     public AmmoType GetLoadedAmmoType()
     {

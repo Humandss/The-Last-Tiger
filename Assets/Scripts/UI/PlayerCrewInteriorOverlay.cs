@@ -523,7 +523,7 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
 
     private void OnCrewRowClicked(ModuleType crewType, RectTransform anchor)
     {
-        if (crewType == ModuleType.Commander) return;
+        if (crewType == ModuleType.Commander && (crewManager == null || !crewManager.CanUseMedkit(crewType))) return;
 
         // 같은 크루 다시 클릭 → 닫기
         if (crewPopupPanel != null && crewPopupPanel.activeSelf && popupCrewType == crewType)
@@ -563,7 +563,12 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
     private List<(string, UnityEngine.Events.UnityAction)> BuildCrewOptions(ModuleType crewType)
     {
         var options = new List<(string, UnityEngine.Events.UnityAction)>();
-        if (crewManager == null || crewType == ModuleType.Commander) return options;
+        if (crewManager == null) return options;
+
+        // 구급상자 (부상자만, 전차장 포함)
+        if (crewManager.CanUseMedkit(crewType))
+            options.Add(($"치료하기 (구급상자 {crewManager.MedkitsLeft}/{crewManager.MaxMedkits})", () => { crewManager.UseMedkit(crewType); HideAllPopups(); }));
+        if (crewType == ModuleType.Commander) return options;
 
         if (moduleManager != null && moduleManager.IsOnFire && crewManager.CanAssignFireSuppression(crewType))
             options.Add(("화재 진압", () => { crewManager.StartFireSuppression(crewType); HideAllPopups(); }));
@@ -686,23 +691,41 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
     private static readonly ModuleType[] SwapCrew = { ModuleType.Driver, ModuleType.Gunner, ModuleType.Loader, ModuleType.MachineGunner };
 
     /// <summary>
-    /// 3D에서 이 승무원을 어느 자리에 그릴지 (그 자리 주인의 부품). 자리를 바꾸면 두 사람이 서로 자리를 맞바꾼 모습이 됨:
-    ///  - 옮겨 가는 사람 → 맡은(또는 가고 있는) 자리로
-    ///  - 그 자리의 원래 주인(쓰러진 승무원) → 옮겨 간 사람의 원래 자리로
+    /// 3D에서 이 승무원을 어느 자리에 그릴지 (그 자리 주인의 부품):
+    ///  - 다른 자리를 맡았거나 그리로 가고 있는 사람 → 그 자리
+    ///  - 자기 자리를 남에게 내준 사람(쓰러졌거나 자리 없이 대기) → 자리 바꿈 사슬을 따라가 마지막에 비어 있는 자리로
+    ///    예) 포수 사망, 조종수 → 포수 자리, 무전수 → 조종수 자리: 쓰러진 포수는 비어 있는 무전수 자리에 그림
+    ///    (예전엔 "내 자리를 가져간 사람의 원래 자리"까지만 봐서, 교대를 두 번 이어 하면 두 사람이 한 자리에 겹쳐 이름표가 엉켰음)
+    ///  - 아무도 내 자리를 안 가져갔으면 → 그대로 (null)
     /// </summary>
     private ModuleDamageController ViewerSeat(ModuleDamageController m)
     {
         if (m == null || crewManager == null || !IsCrewType(m.Type) || m.Type == ModuleType.Commander) return null;
-        if (crewManager.IsPlayerSwapInProgress && crewManager.MovingCrewType == m.Type)
-            return FindModule(crewManager.MovingTargetSeat, 0);
-        ModuleType seat = crewManager.GetAssignedSeatForCrew(m.Type);
-        if (seat != ModuleType.Commander && seat != m.Type) return FindModule(seat, 0);
-        foreach (ModuleType other in SwapCrew)
+        ModuleType? t = SeatTarget(m.Type);
+        if (t.HasValue) return FindModule(t.Value, 0);
+        ModuleType cur = m.Type;
+        for (int i = 0; i < SwapCrew.Length; i++)
         {
-            if (other == m.Type) continue;
-            bool coming = crewManager.IsPlayerSwapInProgress && crewManager.MovingCrewType == other && crewManager.MovingTargetSeat == m.Type;
-            if (coming || crewManager.GetAssignedSeatForCrew(other) == m.Type) return FindModule(other, 0);
+            ModuleType? taker = TakerOf(cur);
+            if (!taker.HasValue) return cur == m.Type ? null : FindModule(cur, 0);   // cur 자리가 비어 있음
+            cur = taker.Value;
         }
+        return null;
+    }
+
+    /// <summary>이 승무원이 자기 자리 말고 맡은(또는 가고 있는) 자리. 없으면 null</summary>
+    private ModuleType? SeatTarget(ModuleType crew)
+    {
+        if (crewManager.IsPlayerSwapInProgress && crewManager.MovingCrewType == crew) return crewManager.MovingTargetSeat;
+        ModuleType seat = crewManager.GetAssignedSeatForCrew(crew);
+        return seat != ModuleType.Commander && seat != crew ? seat : (ModuleType?)null;
+    }
+
+    /// <summary>이 자리를 가져간(또는 가고 있는) 다른 승무원</summary>
+    private ModuleType? TakerOf(ModuleType seat)
+    {
+        foreach (ModuleType other in SwapCrew)
+            if (other != seat && SeatTarget(other) == seat) return other;
         return null;
     }
 
@@ -724,9 +747,11 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
         if (m == null || crewManager == null) return null;
         if (crew)
         {
-            if (m.Type == ModuleType.Commander || m.State == ModuleState.Destroyed) return null;
+            if (m.State == ModuleState.Destroyed) return null;
+            bool heal = crewManager.CanUseMedkit(m.Type);
+            if (m.Type == ModuleType.Commander) return heal ? "클릭: 구급상자로 치료" : null;
             bool fire = moduleManager != null && moduleManager.IsOnFire && crewManager.CanAssignFireSuppression(m.Type);
-            return fire ? "클릭: 화재 진압 · 자리 교대" : "클릭: 자리 교대";
+            return "클릭: " + (heal ? "치료 · " : "") + (fire ? "화재 진압 · " : "") + "자리 교대";
         }
         return m.State != ModuleState.Healthy ? "클릭: 수리할 승무원 지정" : null;
     }
@@ -992,7 +1017,9 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
 
         int suppressLeft = crewManager != null ? crewManager.MaxSuppression - crewManager.SuppressionCount : 3;
         int maxSuppress  = crewManager != null ? crewManager.MaxSuppression : 3;
-        selectionText.text = $"3D 화면이나 목록에서 승무원을 클릭하면 자리 교대, 손상된 부품을 클릭하면 수리합니다.  [소화기 {suppressLeft}/{maxSuppress}]";
+        int medLeft = crewManager != null ? crewManager.MedkitsLeft : 3;
+        int medMax  = crewManager != null ? crewManager.MaxMedkits : 3;
+        selectionText.text = $"3D 화면이나 목록에서 승무원을 클릭하면 치료·자리 교대, 손상된 부품을 클릭하면 수리합니다.  [소화기 {suppressLeft}/{maxSuppress} · 구급상자 {medLeft}/{medMax}]";
     }
 
     // ── Actions ──────────────────────────────────────────────────

@@ -34,7 +34,12 @@ public abstract class SoundController : MonoBehaviour
     private bool isMoving = false;
 
     public void IsTurretMoving(bool isMoving) => SetTurretMoving(isMoving);
-    public void PlayGunFireClips() => PlayEffectSounds(gunFireClip, gunFireVolume);
+    public void PlayGunFireClips() => PlayEffectSounds(CurrentGunFireClips, gunFireVolume);
+
+    /// <summary>지금 쓸 주포 발사음 (플레이어는 해치 안에 있으면 전차 안에서 듣는 소리)</summary>
+    protected virtual AudioClip[] CurrentGunFireClips => gunFireClip;
+    /// <summary>지금 쓸 포탑 선회음</summary>
+    protected virtual AudioClip CurrentTurretClip => turretMovingClip;
     public void PlayAmmoExplosion() => PlayEffectSounds(ammoExplosion, ammoExplosionVolume);
     public void PlayAmmoPop() => PlayEffectSounds(ammoPop, ammoPopVolume);
     public void PlayFire() => StartFireLoop();
@@ -86,6 +91,14 @@ public abstract class SoundController : MonoBehaviour
 
     protected virtual void Update()
     {
+        // 포탑 선회음 바꾸기 (해치 안/밖): 소리가 거의 꺼져 있을 때만 바꿔서 툭 끊기지 않게
+        AudioClip tc = CurrentTurretClip;
+        if (tc != null && turretAudioSource.clip != tc && turretAudioSource.volume < 0.02f)
+        {
+            turretAudioSource.clip = tc;
+            turretAudioSource.loop = true;
+            turretAudioSource.Play();
+        }
         float target = isMoving ? targetVolume : 0f;
         turretAudioSource.volume = Mathf.MoveTowards(
             turretAudioSource.volume, target, fadeSpeed * Time.deltaTime);
