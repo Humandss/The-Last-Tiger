@@ -41,6 +41,9 @@ public class TurretBlowOff : MonoBehaviour
         
         if (flying) return;
         if (!turretRoot) return;
+        // 같은 포탑에 이 부품이 둘 붙은 전차가 있음 (T-34-85·IS-2: 탄약고 둘이 각자 하나씩) → 두 번째 탄약고가 터지면
+        // 이미 날아가는 포탑을 공중에서 다시 순간이동시키고 충돌 상자를 하나 더 붙여 어색하게 굴렀음. 이미 날아갔으면 무시
+        if (turretRoot.Find("BlowOffCollider") != null) { flying = true; return; }
 
         _hullRoot = turretRoot.root != turretRoot ? turretRoot.root : null;   // 떼기 전에 차체 기억 (처음 잠깐 차체와 안 부딪히게)
         turretRoot.SetParent(null, true);
@@ -105,9 +108,18 @@ public class TurretBlowOff : MonoBehaviour
         }
         if (!any) return false;
         // 포신까지 다 넣으면 상자가 길쭉해져 이상하게 서므로 포탑 몸통 쪽으로 줄임 (앞뒤 최대 3.2m)
+        // 포신 쪽 = 회전축(원점)에서 더 멀리 뻗은 쪽을 잘라냄 (예전엔 상자 가운데 위치로 방향을 정해 가끔 포탑 몸통 쪽을 잘랐음)
+        Vector3 sc = turretRoot.lossyScale;
+        float zMax = 3.2f / Mathf.Max(1e-4f, Mathf.Abs(sc.z));
+        float yMin = 0.6f / Mathf.Max(1e-4f, Mathf.Abs(sc.y)), yMax = 1.4f / Mathf.Max(1e-4f, Mathf.Abs(sc.y));
+        if (lb.size.z > zMax)
+        {
+            Vector3 mn = lb.min, mx = lb.max;
+            if (mx.z > -mn.z) mx.z = mn.z + zMax; else mn.z = mx.z - zMax;
+            lb.SetMinMax(mn, mx);
+        }
         Vector3 size = lb.size;
-        if (size.z > 3.2f) { float cut = size.z - 3.2f; lb.center -= new Vector3(0f, 0f, cut * 0.5f * Mathf.Sign(lb.center.z + 0.001f)); size.z = 3.2f; }
-        size.y = Mathf.Clamp(size.y, 0.6f, 1.4f);
+        size.y = Mathf.Clamp(size.y, yMin, yMax);
 
         // 원래 충돌체(비볼록 메시)는 강체에 못 씀 → 끄고 상자 하나로
         foreach (var c in turretRoot.GetComponentsInChildren<Collider>()) c.enabled = false;

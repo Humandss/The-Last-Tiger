@@ -40,7 +40,12 @@ public class RuntimePerformanceTuner : MonoBehaviour
         if (Application.isEditor) return;
         int i = System.Array.IndexOf(QualitySettings.names, BuildQuality);
         if (i >= 0 && QualitySettings.GetQualityLevel() != i) QualitySettings.SetQualityLevel(i, true);
-        Debug.Log($"[Perf] 빌드 그래픽 품질: {QualitySettings.names[QualitySettings.GetQualityLevel()]}");
+        // 수직동기화 끔: 보통(Balanced)은 V-Sync가 켜져 있어, 144Hz 노트북 화면에서 프레임이 화면 주기를 못 따라가면
+        // 72 ↔ 48fps로 오락가락하며 툭툭 끊겼음. 대신 프레임 상한을 화면 주사율(60~144)로 둬서 그래픽카드가 쓸데없이 달리지 않게
+        QualitySettings.vSyncCount = 0;
+        int hz = Mathf.RoundToInt((float)Screen.currentResolution.refreshRateRatio.value);
+        Application.targetFrameRate = Mathf.Clamp(hz > 0 ? hz : 120, 60, 144);
+        Debug.Log($"[Perf] 빌드 그래픽 품질: {QualitySettings.names[QualitySettings.GetQualityLevel()]}, V-Sync 끔, 프레임 상한 {Application.targetFrameRate} (화면 {hz}Hz)");
     }
 
     /// <summary>약한 그래픽(내장 그래픽·VRAM 4GB 미만)으로 판단했는지</summary>
