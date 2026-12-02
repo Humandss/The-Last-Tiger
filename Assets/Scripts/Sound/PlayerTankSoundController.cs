@@ -207,10 +207,33 @@ public class PlayerTankSoundController : SoundController
         _reloadCo = null;
     }
     public void PlayFireCrewVoice() => PlayCrewVoicesWithRadio(fireCrewClip, 1f, CrewSubtitleCue.Fire);
-    public void PlayReloadCrewVoice()
+    public void PlayReloadCrewVoice(bool byGunner = false)
     {
+        if (byGunner)
+        {
+            // 장전수 전사 → 포수가 대신 장전하고 보고. 포수 목소리 녹음(Voice/Crew/ReloadedGunner)이 있으면 그걸, 없으면 장전 완료 녹음을 씀
+            if (PlayRecordedLineAs("ReloadedGunner", ReloadedSubs, "포수", "gunner", 1f)) return;
+            if (PlayRecordedLineAs("Reloaded", ReloadedSubs, "포수", "gunner", 1f)) return;
+        }
         if (!PlayRecordedLine("Reloaded", ReloadedSubs, CrewSubtitleCue.Reload, 1f))
             PlayCrewVoicesWithRadio(reloadCrewClip, 1f, CrewSubtitleCue.Reload);
+    }
+
+    /// <summary>녹음 대사를 정해진 화자 이름·화자 줄로 재생 (자막 화자를 바꿔야 할 때)</summary>
+    private bool PlayRecordedLineAs(string folder, string[] subs, string subSpeaker, string queueKey, float volume)
+    {
+        if (!_lineSets.TryGetValue(folder, out var clips))
+        {
+            clips = Resources.LoadAll<AudioClip>("Voice/Crew/" + folder);
+            System.Array.Sort(clips, (x, y) => string.CompareOrdinal(x.name, y.name));
+            _lineSets[folder] = clips;
+        }
+        if (clips == null || clips.Length == 0) return false;
+        int i = UnityEngine.Random.Range(0, clips.Length);
+        if (clips.Length > 1 && _lastLine.TryGetValue(folder, out int last) && i == last) i = (i + 1) % clips.Length;
+        _lastLine[folder] = i;
+        PlayCrewLineWithRadio(clips[i], subSpeaker, subs[Mathf.Min(i, subs.Length - 1)], queueKey, volume);
+        return true;
     }
     // 장전 완료 (장전수): Geladen! / Geladen – fertig! / Kanone geladen! / Feuerbereit!
     private static readonly string[] ReloadedSubs = { "장전 완료!", "장전 완료, 준비됐다!", "주포 장전 완료!", "사격 준비 완료!" };

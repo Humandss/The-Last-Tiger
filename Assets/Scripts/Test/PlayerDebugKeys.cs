@@ -2,6 +2,7 @@ using UnityEngine;
 
 /// <summary>
 /// 시험용 키 (내 전차 = 티거). 에디터·개발 빌드에서만 작동 (전시용 일반 빌드에선 관람객이 눌러도 아무 일 없음).
+///  - F5: 내 전차 장전수 즉사 (실내 장전수 모형이 쓰러지는지·장전이 어떻게 되는지 확인)
 ///  - F6: 내 전차 무작위 부위에 85mm 철갑탄 피격 (실제 탄도·관통 계산)
 ///  - F7: 내 전차에 강제로 불 붙이기 (실내 연기 차오름·화재 연출 확인)
 ///  - F8: 내 전차 강제 탄약고 유폭 → 격파 (해치 안/밖 유폭 연출 확인)
@@ -20,6 +21,7 @@ public class PlayerDebugKeys : MonoBehaviour
 
     private void Update()
     {
+        if (Input.GetKeyDown(KeyCode.F5)) KillLoader();
         if (Input.GetKeyDown(KeyCode.F6)) ForceHit85();
         if (Input.GetKeyDown(KeyCode.F7)) ForceFire();
         if (Input.GetKeyDown(KeyCode.F8)) ForceCookOff();
@@ -76,6 +78,17 @@ public class PlayerDebugKeys : MonoBehaviour
         var mm = crew.GetComponentInParent<ModuleManager>();
         if (mm == null) mm = crew.GetComponentInChildren<ModuleManager>();
         return mm;
+    }
+
+    /// <summary>F5: 장전수를 실제 피해로 죽임 (사망 보고·자리 처리·장전 속도 등 실제 사망과 같은 경로)</summary>
+    private static void KillLoader()
+    {
+        var mm = PlayerTank();
+        var m = mm != null ? mm.GetCrew(ModuleType.Loader) : null;
+        if (m == null) { Debug.Log("[Debug] F5: 내 전차 장전수를 못 찾음"); return; }
+        if (m.State == ModuleState.Destroyed) { Debug.Log("[Debug] F5: 장전수는 이미 사망"); return; }
+        for (int i = 0; i < 20 && m.State != ModuleState.Destroyed; i++) m.TakeDamage(100000f, DamageType.DirectHit);
+        Debug.LogWarning($"[Debug] F5: 장전수 {(m.State == ModuleState.Destroyed ? "사망" : "죽이지 못함 (" + m.State + ")")}");
     }
 
     private static void ForceFire()

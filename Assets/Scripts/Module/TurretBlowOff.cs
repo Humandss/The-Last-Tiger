@@ -42,6 +42,7 @@ public class TurretBlowOff : MonoBehaviour
         if (flying) return;
         if (!turretRoot) return;
 
+        _hullRoot = turretRoot.root != turretRoot ? turretRoot.root : null;   // 떼기 전에 차체 기억 (처음 잠깐 차체와 안 부딪히게)
         turretRoot.SetParent(null, true);
 
         foreach (var mb in turretRoot.GetComponentsInChildren<MonoBehaviour>(true))
@@ -72,12 +73,122 @@ public class TurretBlowOff : MonoBehaviour
         grounded = false;
         life = 0f;
 
+        // 실제 물리로 날림: 상자 충돌체 + 강체 → 땅·차체·건물에 부딪혀 구르다 자연스럽게 멈춤
+        // (예전: 땅 높이를 레이로 직접 계산 → 땅을 못 찾으면 6초 뒤 공중에 멈춤, 착지해도 기준점만 땅에 맞춰 떠 있거나 파묻혔음)
+        if (StartPhysics(explosionWorldPos)) return;
+
       
 
     }
     
+    // ── 물리 방식 ─────────────────────────────
+    private Rigidbody _rb;
+    private readonly List<Collider> _ignored = new List<Collider>();
+    private Collider _box;
+    private Transform _hullRoot;
+
+    private bool StartPhysics(Vector3 explosionWorldPos)
+    {
+        // 포탑 겉모양의 크기 (포탑 좌표) — 실내 모형(레이어 30)·파티클은 빼고
+        Bounds lb = default; bool any = false;
+        foreach (var r in turretRoot.GetComponentsInChildren<Renderer>())
+        {
+            if (r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue;
+            if (r.gameObject.layer == 30 || !r.enabled) continue;
+            Bounds wb = r.bounds;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 c = wb.center + Vector3.Scale(wb.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
+                Vector3 l = turretRoot.InverseTransformPoint(c);
+                if (!any) { lb = new Bounds(l, Vector3.zero); any = true; } else lb.Encapsulate(l);
+            }
+        }
+        if (!any) return false;
+        // 포신까지 다 넣으면 상자가 길쭉해져 이상하게 서므로 포탑 몸통 쪽으로 줄임 (앞뒤 최대 3.2m)
+        Vector3 size = lb.size;
+        if (size.z > 3.2f) { float cut = size.z - 3.2f; lb.center -= new Vector3(0f, 0f, cut * 0.5f * Mathf.Sign(lb.center.z + 0.001f)); size.z = 3.2f; }
+        size.y = Mathf.Clamp(size.y, 0.6f, 1.4f);
+
+        // 원래 충돌체(비볼록 메시)는 강체에 못 씀 → 끄고 상자 하나로
+        foreach (var c in turretRoot.GetComponentsInChildren<Collider>()) c.enabled = false;
+        var boxGo = new GameObject("BlowOffCollider") { layer = 0 };
+        boxGo.transform.SetParent(turretRoot, false);
+        var box = boxGo.AddComponent<BoxCollider>();
+        box.center = lb.center;
+        box.size = size;   // 포탑 좌표 그대로 (포탑 배율이 곱해짐)
+        _box = box;
+
+        _rb = turretRoot.GetComponent<Rigidbody>();
+        if (_rb == null) _rb = turretRoot.gameObject.AddComponent<Rigidbody>();
+        _rb.isKinematic = false;
+        _rb.mass = 11000f;            // 티거 포탑 약 11톤
+        _rb.drag = 0.02f; _rb.angularDrag = 1.6f;   // 묵직하게: 공중에서 덜 돌고
+        // 안 튀고 잘 안 미끄러지게 (쇳덩이가 흙에 쿵 박힘)
+        box.material = new PhysicMaterial("TurretHeavy") { bounciness = 0f, bounceCombine = PhysicMaterialCombine.Minimum, dynamicFriction = 0.9f, staticFriction = 1f, frictionCombine = PhysicMaterialCombine.Maximum };
+        _rb.interpolation = RigidbodyInterpolation.Interpolate;
+        _rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+        _rb.velocity = vel;
+        _rb.angularVelocity = turretRoot.TransformDirection(spin * Mathf.Deg2Rad * 0.2f);   // 천천히 기울며 넘어가게 (팽이처럼 돌지 않게)
+
+        // 처음 잠깐은 자기 차체와 부딪히지 않게 (빠져나오기 전에 튕겨 나가는 것 방지)
+        _ignored.Clear();
+        Transform hullRoot = _hullRoot;
+        if (hullRoot != null)
+            foreach (var c in hullRoot.GetComponentsInChildren<Collider>())
+                if (c != null && c.enabled && !c.isTrigger) { Physics.IgnoreCollision(box, c, true); _ignored.Add(c); }
+        StartCoroutine(PhysicsLife());
+        StartCoroutine(Smolder());
+        return true;
+    }
+
+    [Header("묵직함 / 연기")]
+    [SerializeField] private float extraGravity = 1.1f;      // 중력에 더할 배수 (1.1 → 2.1g: 빨리 떨어져 묵직해 보임)
+    [SerializeField] private float smokeSeconds = 45f;
+
+    private void FixedUpdate()
+    {
+        if (_rb != null && !_rb.isKinematic) _rb.AddForce(Physics.gravity * extraGravity, ForceMode.Acceleration);
+    }
+
+    /// <summary>날아가는 동안 불씨·검은 연기 꼬리, 떨어진 뒤엔 뚫린 링에서 검은 연기가 오래 피어오름</summary>
+    private IEnumerator Smolder()
+    {
+        float t = 0f, next = 0f;
+        while (t < smokeSeconds && turretRoot != null)
+        {
+            t += Time.deltaTime;
+            if (t >= next)
+            {
+                bool air = t < 2.5f;
+                next = t + (air ? 0.05f : Mathf.Lerp(0.12f, 0.5f, t / smokeSeconds));
+                Vector3 p = _box != null ? _box.bounds.center : turretRoot.position;
+                float density = air ? 1f : Mathf.Lerp(0.9f, 0.2f, t / smokeSeconds);
+                CookOffFx.FireSmoke(p - Vector3.up * 0.8f, Vector3.up, density);   // FireSmoke가 위로 0.8m 올려서 뿜음 → 포탑 한가운데에서
+                if (air || Random.value < 0.15f * (1f - t / smokeSeconds)) CookOffFx.FireEmber(p, Vector3.up, air ? 5f : 2.5f);
+            }
+            yield return null;
+        }
+    }
+
+    private IEnumerator PhysicsLife()
+    {
+        yield return new WaitForSeconds(0.8f);
+        foreach (var c in _ignored) if (c != null && _box != null) Physics.IgnoreCollision(_box, c, false);   // 이제 차체 위에 떨어지면 걸침
+        float t = 0f, still = 0f;
+        while (_rb != null && t < 20f)
+        {
+            t += Time.deltaTime;
+            still = _rb.velocity.sqrMagnitude < 0.04f && _rb.angularVelocity.sqrMagnitude < 0.01f ? still + Time.deltaTime : 0f;
+            if (still > 1.5f) break;
+            yield return null;
+        }
+        if (_rb != null) { _rb.isKinematic = true; _rb.interpolation = RigidbodyInterpolation.None; }   // 멈췄으면 고정 (물리 계산 끔)
+        flying = false;
+    }
+
     private void Update()
     {
+        if (_rb != null) return;   // 물리 방식이면 아래의 옛 계산은 쓰지 않음
         if (!flying || !turretRoot) return;
 
       //  Debug.Log($"flying={flying} grounded={grounded} spinMag={spin.magnitude:0.0} vel={vel}");

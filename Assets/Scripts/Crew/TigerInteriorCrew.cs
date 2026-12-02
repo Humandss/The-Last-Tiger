@@ -11,6 +11,7 @@ using UnityEngine;
 ///  - 발사: 포미 고리·폐쇄기·포신 뿌리가 0.05초 만에 약 55cm 뒤로 밀렸다가(주퇴) 0.6초에 걸쳐 돌아옴(복좌).
 ///    돌아오는 끝에 폐쇄기가 저절로 아래로 열리며 빈 탄피가 튀어나와 방호틀 아래 탄피 자루로 떨어짐 (88mm 반자동 폐쇄기)
 ///  - 승무원이 전사하면 축 처진 자세
+///  - 장전수가 전사하면 포수가 자리에서 내려와 폐쇄기 밑으로 돌아가 대신 장전하고 다시 자리로 (장전 진행도에 맞춤)
 /// 모두 내부 레이어(30)라 해치 안에서만 보임.
 /// </summary>
 public class TigerInteriorCrew : MonoBehaviour
@@ -112,10 +113,7 @@ public class TigerInteriorCrew : MonoBehaviour
         var l1 = MakeArm(root, b.hips, "Bone.016", "Bone.018", "Bone.020");
         var l2 = MakeArm(root, b.hips, "Bone.017", "Bone.019", "Bone.021");
         if (l1 != null && l2 != null) { if (l1.side > 0f) { b.legR = l1; b.legL = l2; } else { b.legR = l2; b.legL = l1; } }
-        var player = GameObject.FindWithTag("Player");
-        if (player != null)
-            foreach (var m in player.GetComponentsInChildren<ModuleDamageController>(true))
-                if (m.Type == type) { b.module = m; break; }
+        b.module = FindCrewModule(type);
         return b;
     }
 
@@ -308,20 +306,93 @@ public class TigerInteriorCrew : MonoBehaviour
         if (_turret == null || _container == null || !_container.gameObject.activeInHierarchy) return;
         _breath += Time.deltaTime;
         UpdateRecoil();
+        UpdateGunnerTrip();
         PoseGunner();
         PoseLoader();
+        PoseHullCrew();
+    }
+
+    // ── 차체 앞칸: 조종수(왼쪽)·무전수 겸 전방 기관총 사수(오른쪽) ─────────────
+    // 포탑 바구니 바닥 틈·링 아래로 보임. 앉은 채 조종수는 두 손으로 핸들, 무전수는 오른손 MG34 손잡이·왼손 무전기.
+    // 죽으면 자세는 그대로 고개만 푹 숙임
+    private Body _driver, _radio;
+    private Vector3 _dSeat, _dWheel, _rSeat, _rGrip, _rSet;
+    private float _hFloor, _hTop;
+
+    public void SetHullCrew(Vector3 driverSeat, Vector3 driverWheel, Vector3 radioSeat, Vector3 radioGrip, Vector3 radioSet, float hullFloorY, float hullTopY)
+    {
+        _dSeat = driverSeat; _dWheel = driverWheel; _rSeat = radioSeat; _rGrip = radioGrip; _rSet = radioSet; _hFloor = hullFloorY; _hTop = hullTopY;
+        if (_hullAnchor == null || driverSeat == Vector3.zero) return;
+        _driver = Spawn("InteriorDriver", ModuleType.Driver);
+        _radio = Spawn("InteriorRadioOperator", ModuleType.MachineGunner);
+    }
+
+    private void PoseHullCrew()
+    {
+        if (_hullAnchor == null) return;
+        PoseSeated(_driver, _dSeat, true);
+        PoseSeated(_radio, _rSeat, false);
+    }
+
+    private void PoseSeated(Body b, Vector3 seatL, bool driver)
+    {
+        if (b == null) return;
+        Transform h = _hullAnchor;
+        Vector3 up = h.up, fwd = h.forward, right = h.right;
+        // 머리가 차체 천장(포탑 링 높이) 밑에 오게: 모자라면 몸을 더 숙임
+        float body = Mathf.Max(0.3f, b.headH - b.hipsH);
+        float avail = (_hTop - 0.05f) - (seatL.y + 0.1f);
+        float lean = Mathf.Max(driver ? 16f : 10f, avail < body ? Mathf.Acos(Mathf.Clamp(avail / body, 0.6f, 1f)) * Mathf.Rad2Deg : 0f);
+        Place(b, h.TransformPoint(seatL) + up * 0.1f, h.rotation);
+        bool dead = Dead(b);
+        if (!dead) lean += Mathf.Sin(_breath * 1.4f + (driver ? 0f : 1.3f)) * 0.6f;
+        Lean(b, lean, dead ? 55f : -lean * 0.4f);
+        // 다리: 발은 앞쪽 바닥 (조종수는 페달 위)
+        Vector3 floor = h.TransformPoint(new Vector3(seatL.x, _hFloor, seatL.z));
+        foreach (var leg in new[] { b.legL, b.legR })
+            if (leg != null) TwoBone(leg, floor + fwd * 0.48f + right * leg.side * 0.14f + up * (driver ? 0.2f : 0.07f), fwd + up * 0.3f);
+        if (driver)
+        {
+            // 핸들 양쪽을 쥠 (핸들 면은 운전자 쪽으로 기울어 있음)
+            Vector3 w = h.TransformPoint(_dWheel);
+            if (b.armR != null) TwoBone(b.armR, w + right * 0.15f, -up + right * 0.7f);
+            if (b.armL != null) TwoBone(b.armL, w - right * 0.15f, -up - right * 0.7f);
+        }
+        else
+        {
+            Vector3 grip = h.TransformPoint(_rGrip), set = h.TransformPoint(_rSet);
+            if (b.armR != null) TwoBone(b.armR, grip, -up + right * 0.7f);
+            if (b.armL != null) TwoBone(b.armL, set - fwd * 0.12f - up * 0.04f, -up - right * 0.7f);   // 무전기 다이얼
+        }
     }
 
     private static bool Dead(Body b)
     {
-        if (b.module == null && Time.frameCount % 30 == 0)   // 처음 만들 때 내 전차(Player 태그)를 못 찾았으면 다시 찾음
-        {
-            var player = GameObject.FindWithTag("Player");
-            if (player != null)
-                foreach (var m in player.GetComponentsInChildren<ModuleDamageController>(true))
-                    if (m.Type == b.type) { b.module = m; break; }
-        }
+        if (b.module == null && Time.frameCount % 30 == 0) b.module = FindCrewModule(b.type);   // 처음 만들 때 못 찾았으면 다시 찾음
         return b.module != null && b.module.State == ModuleState.Destroyed;
+    }
+
+    /// <summary>
+    /// 내 전차 승무원 모듈: 승무원 관리자(PlayerCrewManager)가 쓰는 것과 같은 것 (ModuleManager.GetCrew).
+    /// 예전엔 "Player" 태그 오브젝트 아래에서 찾았는데, 태그가 전차 뿌리가 아닌 곳에 붙어 있으면 못 찾거나 다른 것을 집어
+    /// 장전수가 죽어도 계속 장전 동작을 했음
+    /// </summary>
+    private static ModuleDamageController FindCrewModule(ModuleType type)
+    {
+        var crew = FindObjectOfType<PlayerCrewManager>();
+        if (crew != null)
+        {
+            var mm = crew.GetComponentInParent<ModuleManager>();
+            if (mm == null) mm = crew.GetComponentInChildren<ModuleManager>();
+            if (mm == null) mm = crew.transform.root.GetComponentInChildren<ModuleManager>();
+            var m = mm != null ? mm.GetCrew(type) : null;
+            if (m != null) { Debug.Log($"[InteriorCrew] {type} 모형 ↔ {m.PartName} ({m.State})"); return m; }
+        }
+        var player = GameObject.FindWithTag("Player");
+        if (player != null)
+            foreach (var m in player.transform.root.GetComponentsInChildren<ModuleDamageController>(true))
+                if (m.Type == type) return m;
+        return null;
     }
 
     private void Place(Body b, Vector3 hipsWorld, Quaternion facing)
@@ -344,22 +415,18 @@ public class TigerInteriorCrew : MonoBehaviour
         if (b == null || _gunPitch == null) return;
         Vector3 up = _turret.up, fwd = _turret.forward, right = _turret.right;
         Vector3 seat = _turret.TransformPoint(_gunnerSeat);
+        if (PoseGunnerTrip(b)) return;   // 장전수 대신 장전하러 자리를 떠나 있음
         Place(b, seat + up * 0.1f, _turret.rotation);
         bool dead = Dead(b);
         // 조준경 접안부에 눈이 오도록 숙임 (포를 올리고 내리면 따라서 조금씩)
-        Vector3 eyepiece = _gunPitch.TransformPoint(new Vector3(-0.28f, 0.07f, -0.5f - _breechBack));
-        float lean = dead ? 48f : Mathf.Clamp(Vector3.Angle(up, Vector3.ProjectOnPlane(eyepiece - b.spine.position, right)) * 0.9f, 8f, 40f);
-        Lean(b, lean + Mathf.Sin(_breath * 1.6f) * 0.6f, dead ? 35f : -lean * 0.45f);
+        Vector3 eyepiece = _gunPitch.TransformPoint(new Vector3(TigerInteriorView.SightX, 0.065f, -0.55f + TigerInteriorView.SightFwd - _breechBack));
+        // 죽으면 자세는 그대로, 고개만 푹 숙임 (숨쉬는 움직임도 멈춤)
+        float lean = Mathf.Clamp(Vector3.Angle(up, Vector3.ProjectOnPlane(eyepiece - b.spine.position, right)) * 0.9f, 8f, 40f);
+        Lean(b, lean + (dead ? 0f : Mathf.Sin(_breath * 1.6f) * 0.6f), dead ? 55f : -lean * 0.45f);
         // 다리: 발은 바닥판 앞쪽 (선회 발판)
         Vector3 floor = _turret.TransformPoint(new Vector3(_gunnerSeat.x, _floorY, _gunnerSeat.z));
         foreach (var leg in new[] { b.legL, b.legR })
             if (leg != null) TwoBone(leg, floor + fwd * 0.42f + right * leg.side * 0.13f + up * 0.06f, fwd + up * 0.3f);
-        if (dead)
-        {
-            foreach (var arm in new[] { b.armL, b.armR })
-                if (arm != null) TwoBone(arm, seat + fwd * 0.25f + right * arm.side * 0.2f + up * 0.15f, -up + right * arm.side);
-            return;
-        }
         // 오른손 = 고저 핸들 손잡이, 왼손 = 선회 핸들
         Vector3 ew = _turret.TransformPoint(_elevWheel), tw = _turret.TransformPoint(_travWheel);
         if (b.armR != null) TwoBone(b.armR, ew + up * 0.12f + right * 0.03f, right * 0.6f - up * 0.6f);
@@ -370,23 +437,43 @@ public class TigerInteriorCrew : MonoBehaviour
     {
         var b = _loader;
         if (b == null || _gunPitch == null) return;
-        Vector3 up = _turret.up;
         Vector3 stand = _turret.TransformPoint(_loaderStand);
-        Vector3 breechRear = _gunPitch.TransformPoint(new Vector3(0f, 0f, -0.34f - _breechBack));   // 포신 축 높이 (약실 입구 가운데)
-        Vector3 gunFwd = _gunPitch.forward;
-        Vector3 toBreech = Vector3.ProjectOnPlane(breechRear - stand, up).normalized;
-        if (toBreech.sqrMagnitude < 0.5f) toBreech = -_turret.right;
 
         bool loading = _loaderCtl != null && _loaderCtl.GetIsLoading();
         bool loaded = _loaderCtl == null || _loaderCtl.GetIsLoaded();
         float p = loading ? _loaderCtl.GetLoading01() : 0f;
         bool dead = Dead(b);
 
+        // 폐쇄기가 볼 장전 진행도: 장전수가 살아 있으면 장전수, 죽었으면 대신 장전하러 온 포수 (둘 다 없으면 장전이 끝날 때 닫힘)
+        bool workLoading = loading && !dead;
+        float workP = p;
+        if (dead) { workLoading = _tripActive; workP = _tripWedgeP; }
+
         // 폐쇄기: 쏜 뒤(빈 약실) 열림 → 탄을 다 밀어 넣는 순간 올라가 닫힘
         float sinceFire = Time.time - _fireTime;
-        float wantOpen = loaded ? 0f : (loading && p > 0.86f ? 0f : (sinceFire < RecoilIn + RecoilOut * 0.75f ? 0f : 1f));   // 복좌가 끝날 즈음 저절로 열림
+        float wantOpen = loaded ? 0f : (workLoading && workP > 0.86f ? 0f : (sinceFire < RecoilIn + RecoilOut * 0.75f ? 0f : 1f));   // 복좌가 끝날 즈음 저절로 열림
         _wedgeOpen = Mathf.MoveTowards(_wedgeOpen, wantOpen, Time.deltaTime * (wantOpen < _wedgeOpen ? 16f : 5f));   // 닫힐 땐 "철컥" 빠르게
         if (_wedge != null) _wedge.localPosition = new Vector3(0f, -0.3f * _wedgeOpen, 0f);   // 포미 고리(밀리는 덩어리) 기준. 약실 입구가 다 드러나게 30cm 내려감 (예전 13cm: 쐐기가 입구를 반쯤 가려 탄이 포미 위쪽에 꽂히는 것처럼 보였음)
+
+        // 죽으면: 무릎이 꺾이며 바닥에 털썩 주저앉고 상체·고개가 앞으로 푹 꺾임 (약 0.5초)
+        _loaderFall = Mathf.MoveTowards(_loaderFall, dead ? 1f : 0f, Time.deltaTime * (dead ? 2.2f : 0.8f));
+        float fall = _loaderFall * _loaderFall;   // 처음엔 천천히, 끝에 털썩
+        // 장전수가 죽어도 장전 자체는 계속됨(게임 규칙) — 모형은 쓰러진 채로. 탄은 포수가 대신 들고 있으면 건드리지 않음
+        Work(b, stand, loading && !dead, dead ? 0f : p, fall, !(dead && _tripS > 0.001f));
+    }
+
+    /// <summary>
+    /// 장전 동작 한 사람분 (장전수, 또는 장전수가 죽었을 때 대신 온 포수).
+    /// 단계: 0~0.3 숙여 집기, 0.3~0.6 들어 올려 돌아섬, 0.6~0.86 밀어 넣기, 0.86~1 폐쇄기 닫히고 손 뗌. fall = 쓰러짐(0~1)
+    /// </summary>
+    private void Work(Body b, Vector3 stand, bool loading, float p, float fall, bool ownsShell)
+    {
+        Vector3 up = _turret.up;
+        Vector3 breechRear = _gunPitch.TransformPoint(new Vector3(0f, 0f, -0.34f - _breechBack));   // 포신 축 높이 (약실 입구 가운데)
+        Vector3 gunFwd = _gunPitch.forward;
+        Vector3 toBreech = Vector3.ProjectOnPlane(breechRear - stand, up).normalized;
+        if (toBreech.sqrMagnitude < 0.5f) toBreech = -_turret.right;
+        if (!loading) p = 0f;
 
         // 가장 가까운 탄약고의 탄 (차체에 고정 → 포탑을 돌리면 바뀜)
         Vector3 bin = stand + Vector3.ProjectOnPlane(_turret.right, up) * 0.5f - up * 0.4f;
@@ -402,22 +489,14 @@ public class TigerInteriorCrew : MonoBehaviour
         }
         Vector3 toBin = Vector3.ProjectOnPlane(bin - stand, up).normalized;
 
-        // 단계: 0~0.3 숙여 집기, 0.3~0.6 들어 올려 돌아섬, 0.6~0.86 밀어 넣기, 0.86~1 폐쇄기 닫히고 손 뗌
         float pick = loading ? Smooth(p, 0.02f, 0.25f) : 0f;
         float lift = loading ? Smooth(p, 0.3f, 0.58f) : 0f;
         float ram = loading ? Smooth(p, 0.6f, 0.84f) : 0f;
-        float release = loading ? Smooth(p, 0.86f, 0.98f) : 0f;
         float bend = pick * (1f - lift);
         Vector3 face = Vector3.Slerp(toBreech, toBin, bend).normalized;
         if (face.sqrMagnitude < 0.5f) face = toBreech;
         Quaternion facing = Quaternion.LookRotation(face, up);
-        // 서 있는 엉덩이 높이: 머리가 천장(+여유 8cm)에 닿으면 그만큼 무릎을 굽힘. 숙일 때 더 낮아짐
-        float room = (_roofIn - 0.08f) - _floorY;
-        float stoop = Mathf.Max(0f, b.headH - room);
-        float hipsH = b.hipsH - stoop - 0.25f * bend;
-        // 죽으면: 무릎이 꺾이며 바닥에 털썩 주저앉고 상체·고개가 앞으로 푹 꺾임 (약 0.5초)
-        _loaderFall = Mathf.MoveTowards(_loaderFall, dead ? 1f : 0f, Time.deltaTime * (dead ? 2.2f : 0.8f));
-        float fall = _loaderFall * _loaderFall;   // 처음엔 천천히, 끝에 털썩
+        float hipsH = StandHips(b) - 0.25f * bend;   // 숙일 때 더 낮아짐
         Vector3 fwd0 = facing * Vector3.forward;
         Place(b, stand + up * Mathf.Lerp(hipsH, 0.2f, fall) - fwd0 * 0.12f * fall, facing);
         Vector3 fwd = fwd0, right = facing * Vector3.right;
@@ -446,12 +525,15 @@ public class TigerInteriorCrew : MonoBehaviour
             shellPos = Vector3.Lerp(bin, carry, lift);
             shellRot = Quaternion.Slerp(shellAtBin, shellAligned, lift);
         }
-        bool showShell = loading && !dead && pick > 0.95f && p < 0.875f;   // 다 밀어 넣으면 포미 속으로
-        // 장전 중인 탄 종류에 맞는 탄을 듦 (철갑탄 = 검정, 고폭탄 = 노랑)
-        var want = _loaderCtl != null && _loaderCtl.LoadingAmmoType == AmmoType.HE ? _shellHE : _shellAP;
-        if (want != null && want != _shell) { if (_shell != null) _shell.gameObject.SetActive(false); _shell = want; }
-        if (_shell.gameObject.activeSelf != showShell) _shell.gameObject.SetActive(showShell);
-        if (showShell) _shell.SetPositionAndRotation(shellPos, shellRot);
+        if (ownsShell)
+        {
+            bool showShell = loading && pick > 0.95f && p < 0.875f;   // 다 밀어 넣으면 포미 속으로
+            // 장전 중인 탄 종류에 맞는 탄을 듦 (철갑탄 = 검정, 고폭탄 = 노랑)
+            var want = _loaderCtl != null && _loaderCtl.LoadingAmmoType == AmmoType.HE ? _shellHE : _shellAP;
+            if (want != null && want != _shell) { if (_shell != null) _shell.gameObject.SetActive(false); _shell = want; }
+            if (_shell.gameObject.activeSelf != showShell) _shell.gameObject.SetActive(showShell);
+            if (showShell) _shell.SetPositionAndRotation(shellPos, shellRot);
+        }
 
         // 손:
         //  집기~들어 올리기: 두 손으로 탄 아래를 받침 (왼손 = 뒤쪽 탄피, 오른손 = 앞쪽 탄두 쪽)
@@ -468,16 +550,166 @@ public class TigerInteriorCrew : MonoBehaviour
         Vector3 underRear = shellPos - shellFwd * 0.25f - shellUp * 0.06f;
         Vector3 underFront = shellPos + shellFwd * 0.15f - shellUp * 0.06f;
         Vector3 fist = shellPos - shellFwd * 0.52f;                       // 탄피 바닥 바로 뒤
-        float onShell = loading && !dead ? pick : 0f;                     // 탄약고로 손을 뻗어 쥐는 정도
+        float onShell = loading ? pick : 0f;                              // 탄약고로 손을 뻗어 쥐는 정도
         float toFist = Smooth(ram, 0f, 0.25f);
         float rightOff = Smooth(ram, 0.05f, 0.35f);
         float jerk = loading ? Smooth(p, 0.86f, 0.92f) : 0f;              // 홱 빼냄 (빠르게)
         Vector3 pullBack = fist - gunFwd * 0.35f - up * 0.12f;
         Vector3 left = Vector3.Lerp(Vector3.Lerp(restL, Vector3.Lerp(underRear, fist, toFist), onShell), pullBack, jerk);
-        left = Vector3.Lerp(left, restL, Smooth(p, 0.93f, 1f));           // 그다음 쉬는 자세로
+        left = Vector3.Lerp(left, restL, loading ? Smooth(p, 0.93f, 1f) : 0f);   // 그다음 쉬는 자세로
         Vector3 rightH = Vector3.Lerp(restR, underFront, onShell * (1f - rightOff));
         if (b.armL != null) TwoBone(b.armL, left, -up + -right * 0.6f);
         if (b.armR != null) TwoBone(b.armR, rightH, -up + right * 0.6f);
+    }
+
+    /// <summary>서 있을 때 엉덩이 높이 (바닥 기준): 머리가 천장(+여유 8cm)에 닿으면 그만큼 무릎을 굽힘</summary>
+    private float StandHips(Body b)
+    {
+        float room = (_roofIn - 0.08f) - _floorY;
+        return b.hipsH - Mathf.Max(0f, b.headH - room);
+    }
+
+    // ── 장전수가 죽으면 포수가 대신 장전 ─────────────────────────
+    // 장전 진행도(장전수가 없으면 게임에서 장전이 느려짐)에 맞춰:
+    //  0~3%      잠깐 멈칫 (장전수가 쓰러진 걸 봄)
+    //  3~22%     자리에서 내려와 몸을 낮추고 포 밑으로 지나 장전수 자리로
+    //  22%~닫힘  장전수와 같은 동작으로 탄을 집어 밀어 넣고 폐쇄기 닫음 (철컥) — 장전이 끝나기 2초 전 (LoaderController.BreechCloseAt01, 장전 소리 끝도 여기)
+    //  닫힘~끝   손을 떼고 다시 포 밑으로 돌아가 포수 자리에 앉음 → 장전 완료
+    private const float TripGo0 = 0.03f, TripGo1 = 0.22f;
+    private float _tripS;              // 0 = 포수 자리, 1 = 장전 자리 (경로 위 위치)
+    private bool _tripActive;          // 이번 장전을 포수가 맡았는지
+    private float _tripWork = -1f;     // 장전 동작 진행도 (장전 자리에 있을 때만, 아니면 -1)
+    private float _tripWedgeP;         // 폐쇄기가 볼 진행도
+    private float _tripWalk;           // 걸은 거리 (발걸음)
+    private float _tripDir = 1f;       // 가는 중 +1, 돌아오는 중 -1
+
+    private void UpdateGunnerTrip()
+    {
+        bool loading = _loaderCtl != null && _loaderCtl.GetIsLoading();
+        float p = loading ? _loaderCtl.GetLoading01() : 0f;
+        _tripActive = loading && _loader != null && _gunner != null && Dead(_loader) && !Dead(_gunner);
+        float target = 0f;
+        _tripWork = -1f;
+        _tripWedgeP = 0f;
+        if (_tripActive)
+        {
+            float D = _loaderCtl.ReloadSeconds;
+            float closeP = Mathf.Clamp(1f - LoaderController.StandInCloseLead / D, TripGo1 + 0.2f, 0.98f);
+            float workEnd = Mathf.Min(closeP + 0.4f / D, 0.99f);          // 닫고 손 떼기까지 약 0.4초
+            float back1 = Mathf.Max(workEnd + 0.01f, 1f - 0.1f / D);      // 끝나기 직전에 앉음
+            target = p < workEnd ? Smooth(p, TripGo0, TripGo1) : 1f - Smooth(p, workEnd, back1);
+            // 장전 동작 진행도: 22%~닫힘 = 0~0.86 (0.86에서 폐쇄기 닫힘), 닫힘~손 떼기 = 0.86~1
+            float lp = p < closeP ? Mathf.InverseLerp(TripGo1, closeP, p) * 0.86f : Mathf.Lerp(0.86f, 1f, Mathf.InverseLerp(closeP, workEnd, p));
+            _tripWedgeP = p < TripGo1 ? 0f : lp;
+            if (p >= TripGo1 && p < workEnd) _tripWork = lp;
+        }
+        float before = _tripS;
+        // 경로를 따라 움직이되 순간이동하지 않게 (장전 도중에 장전수가 죽으면 그때부터 걸어감, 장전이 끊기면 걸어서 돌아감)
+        _tripS = Mathf.MoveTowards(_tripS, target, Time.deltaTime * 1.3f);
+        float ds = _tripS - before;
+        if (Mathf.Abs(ds) > 1e-5f) _tripDir = Mathf.Sign(ds);
+        _tripWalk += Mathf.Abs(ds) * 2.2f;
+    }
+
+    /// <summary>
+    /// 포수 자리 ↔ 장전 자리 경로 (포탑 좌표, 바닥 높이): 포 밑을 지나 바로 옆으로 건너감 (뒤로 돌아가지 않음).
+    /// 예전엔 포미 뒤쪽으로 크게 돌아갔음
+    /// </summary>
+    private Vector3[] TripPath()
+    {
+        Vector3 a = new Vector3(_gunnerSeat.x, _floorY, _gunnerSeat.z);
+        Vector3 d = WorkStandLocal();
+        return new[] { a, Vector3.Lerp(a, d, 1f / 3f), Vector3.Lerp(a, d, 2f / 3f), d };
+    }
+
+    /// <summary>포수가 장전할 때 서는 곳: 장전수 자리에서 포미 쪽으로 조금 (예전엔 32cm 뒤라 포미에서 너무 멀었음)</summary>
+    private Vector3 WorkStandLocal()
+    {
+        Vector3 breechL = _turret.InverseTransformPoint(_gunPitch.TransformPoint(new Vector3(0f, 0f, -0.34f - _breechBack)));
+        float z = Mathf.Lerp(_loaderStand.z, breechL.z, 0.35f);
+        return new Vector3(_loaderStand.x, _loaderStand.y, z);
+    }
+
+    private static Vector3 AlongPath(Vector3[] pts, float s, out Vector3 dir)
+    {
+        float total = 0f;
+        for (int i = 1; i < pts.Length; i++) total += (pts[i] - pts[i - 1]).magnitude;
+        float want = Mathf.Clamp01(s) * total;
+        dir = Vector3.forward;
+        for (int i = 1; i < pts.Length; i++)
+        {
+            float len = (pts[i] - pts[i - 1]).magnitude;
+            if (len > 1e-4f) dir = (pts[i] - pts[i - 1]) / len;
+            if (want <= len || i == pts.Length - 1) return Vector3.Lerp(pts[i - 1], pts[i], len > 1e-4f ? Mathf.Clamp01(want / len) : 1f);
+            want -= len;
+        }
+        return pts[0];
+    }
+
+    /// <summary>포수가 자리를 떠나 있으면 그 자세를 잡고 true (자리에 앉아 있으면 false → 평소 포수 자세)</summary>
+    private bool PoseGunnerTrip(Body b)
+    {
+        if (_tripS <= 0.001f) return false;
+        if (_tripS >= 0.999f)
+        {
+            // 장전 자리: 장전수와 똑같이 장전 (장전 단계가 아니면 그냥 서 있음)
+            Work(b, _turret.TransformPoint(WorkStandLocal()), _tripWork >= 0f, Mathf.Max(0f, _tripWork), 0f, true);
+            return true;
+        }
+        if (_shell != null && _shell.gameObject.activeSelf) _shell.gameObject.SetActive(false);   // 오가는 동안엔 빈손
+
+        Vector3 up = _turret.up;
+        var path = TripPath();
+        Vector3 posL = AlongPath(path, _tripS, out var dirL);
+        Vector3 floorW = _turret.TransformPoint(posL);
+        Vector3 moveW = Vector3.ProjectOnPlane(_turret.TransformDirection(dirL) * _tripDir, up);
+        if (moveW.sqrMagnitude < 1e-4f) moveW = _turret.forward;
+
+        // 방향: 자리 근처에선 앞(조준경 쪽), 장전 자리 근처에선 포미 쪽, 그 사이는 가는 쪽
+        Vector3 breechRear = _gunPitch.TransformPoint(new Vector3(0f, 0f, -0.34f - _breechBack));
+        Vector3 toBreech = Vector3.ProjectOnPlane(breechRear - _turret.TransformPoint(path[3]), up).normalized;
+        Vector3 face = Vector3.Slerp(_turret.forward, moveW.normalized, Smooth(_tripS, 0f, 0.12f));
+        if (toBreech.sqrMagnitude > 0.5f) face = Vector3.Slerp(face, toBreech, Smooth(_tripS, 0.85f, 1f));
+        Quaternion facing = Quaternion.LookRotation(face, up);
+
+        // 높이(엉덩이, 바닥 기준): 앉은 자리 → 쪼그려 → 폐쇄기 밑에서 가장 낮게 → 일어섬
+        float seatH = _gunnerSeat.y + 0.1f - _floorY;
+        float crouch = Mathf.Min(0.5f, b.hipsH * 0.55f), duck = Mathf.Min(0.36f, b.hipsH * 0.4f);
+        float standH = StandHips(b);
+        float h;
+        if (_tripS < 0.15f) h = Mathf.Lerp(seatH, crouch, Smooth(_tripS, 0f, 0.15f));
+        else if (_tripS < 0.75f) h = Mathf.Lerp(crouch, duck, Mathf.Sin(Mathf.InverseLerp(0.15f, 0.75f, _tripS) * Mathf.PI));
+        else h = Mathf.Lerp(crouch, standH, Smooth(_tripS, 0.75f, 1f));
+        float stride = _tripWalk * Mathf.PI / 0.55f;
+        float bob = Mathf.Abs(Mathf.Sin(stride)) * 0.03f;   // 걸음마다 살짝 출렁
+        Place(b, floorW + up * (h + bob), facing);
+        Vector3 fwd = facing * Vector3.forward, right = facing * Vector3.right;
+        float lowness = 1f - Mathf.Clamp01((h - duck) / Mathf.Max(0.05f, standH - duck));
+        float lean = Mathf.Lerp(8f, 55f, lowness);
+        if (_tripS < 0.1f) lean = Mathf.Lerp(30f, lean, _tripS / 0.1f);
+        Lean(b, lean, -lean * 0.4f);   // 숙여도 고개는 들어 앞을 봄
+
+        // 다리: 걸음 (발이 번갈아 앞뒤로). 자리 근처에선 앉아 있던 발 위치에서 시작
+        Vector3 seatFeet = _turret.TransformPoint(new Vector3(_gunnerSeat.x, _floorY, _gunnerSeat.z)) + _turret.forward * 0.42f;
+        float stepW = Smooth(_tripS, 0f, 0.12f);
+        foreach (var leg in new[] { b.legL, b.legR })
+        {
+            if (leg == null) continue;
+            float ph = stride + (leg.side > 0 ? 0f : Mathf.PI);
+            Vector3 walkFoot = floorW + right * leg.side * 0.15f + fwd * (0.12f + Mathf.Sin(ph) * 0.16f) + up * (0.06f + Mathf.Max(0f, Mathf.Cos(ph)) * 0.05f);
+            Vector3 sitFoot = seatFeet + _turret.right * leg.side * 0.13f + up * 0.06f;
+            TwoBone(leg, Vector3.Lerp(sitFoot, walkFoot, stepW), fwd + up * 0.3f);
+        }
+
+        // 팔: 낮게 숙일 땐(폐쇄기 밑) 손으로 바닥을 짚듯 앞으로, 아니면 몸 옆
+        foreach (var arm in new[] { b.armL, b.armR })
+        {
+            if (arm == null) continue;
+            Vector3 rest = b.spine.position + fwd * 0.2f + right * arm.side * 0.22f - up * 0.1f;
+            Vector3 brace = floorW + fwd * 0.45f + right * arm.side * 0.2f + up * (0.1f + Mathf.Max(0f, Mathf.Sin(stride + (arm.side > 0 ? Mathf.PI : 0f))) * 0.08f);
+            TwoBone(arm, Vector3.Lerp(rest, brace, lowness * 0.8f), -up + right * arm.side * 0.6f);
+        }
+        return true;
     }
 
     private static float Smooth(float x, float a, float b) => Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((x - a) / Mathf.Max(1e-4f, b - a)));

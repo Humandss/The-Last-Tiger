@@ -31,6 +31,10 @@ public class TigerInteriorView : MonoBehaviour
     }
 
     private const float TexTile = 0.7f;   // 텍스처 한 장이 덮는 크기(m)
+    /// <summary>포수 조준경 접안부를 포미 뒷면에서 앞으로 뺀 거리 (TigerInteriorCrew도 씀)</summary>
+    public const float SightFwd = 0.5f;
+    /// <summary>포수 조준경 가로 위치 (포 축 기준 왼쪽). 예전 -0.28은 접안부 머리·이마 받침이 포미 고리(반폭 0.23)에 파묻혔음</summary>
+    public const float SightX = -0.46f;
 
     private Transform _root, _gunRoot, _hullRoot;   // 포탑과 함께 도는 것 / 포와 함께 오르내리는 것 / 차체에 고정된 것
     private Camera _main, _cam;
@@ -52,10 +56,15 @@ public class TigerInteriorView : MonoBehaviour
             _crewRoot = c;
             // 포 기준은 내부 포 모형(_gunRoot): 포의 상하 축과 방향은 같고 크기 배율은 1 (상하 축 자체엔 모델 원본 배율이 걸려 있을 수 있어,
             // 그대로 쓰면 포미·조준경 위치가 모형과 어긋나 장전수가 엉뚱한 곳에 탄을 꽂았음)
-            gameObject.AddComponent<TigerInteriorCrew>().Init(turret, _gunRoot != null ? _gunRoot : gunPitch, _hullRoot, _wedge, _recoil, c, _gunnerSeat, _elevWheel, _travWheel, _loaderStand, _floorY, _roofIn, _breechBack, _binPoints, _shellCase, _shellHead, _shellTip, _shellHeadAP, _shellTipAP);
+            var crew = gameObject.AddComponent<TigerInteriorCrew>();
+            crew.Init(turret, _gunRoot != null ? _gunRoot : gunPitch, _hullRoot, _wedge, _recoil, c, _gunnerSeat, _elevWheel, _travWheel, _loaderStand, _floorY, _roofIn, _breechBack, _binPoints, _shellCase, _shellHead, _shellTip, _shellHeadAP, _shellTipAP);
+            crew.SetHullCrew(_driverSeat, _driverWheel, _radioSeat, _radioGrip, _radioSet, _hullFloorY, _hullTopY);
         }
         catch (System.Exception e) { Debug.LogWarning("[TigerInterior] 승무원을 만들지 못했습니다: " + e); }
     }
+    // 차체 앞칸 승무원 자리 (차체 기준점 좌표): 조종수 좌석·핸들, 무전수 좌석·MG34 손잡이·무전기
+    private Vector3 _driverSeat, _driverWheel, _radioSeat, _radioGrip, _radioSet;
+    private float _hullFloorY, _hullTopY;
     private Transform _turret;
     private float _eyeInY;
     private Vector2 _cupXZ;
@@ -301,7 +310,7 @@ public class TigerInteriorView : MonoBehaviour
         ApplyJolt();
         bool want = CommanderHatch.Inside01 > 0.6f && !(BossCutscene.Active || IntroCutscene.Active);
         if (want != _shown) Show(want);
-        if (_shown && _cam != null && _main != null) _cam.fieldOfView = _main.fieldOfView;
+        if (_shown && _cam != null && _main != null) MatchLens();
         if (_shown) ExcludeOutsideLights();   // 매 프레임 (그려지기 전에 막아야 첫 섬광도 안 비춤. 조명은 몇십 개뿐이라 가벼움)
         // 진단: 완전히 들어갔을 때 카메라가 큐폴라 관측창 높이·가운데에 있는지 한 번 기록
         if (_shown && !_logged && CommanderHatch.Inside01 > 0.99f && _turret != null && _main != null)
@@ -338,6 +347,25 @@ public class TigerInteriorView : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// 내부 카메라 렌즈를 주 카메라와 똑같이. 주 카메라는 "물리 카메라"(센서 36×24mm, 가로 맞춤)라서 화면 비율이 3:2가 아니면
+    /// 실제 세로 시야가 fieldOfView 값과 다름 (16:9면 60° → 약 52°). 예전엔 fieldOfView만 복사해서 내부(큐폴라·포탑 안)가
+    /// 바깥보다 조금 작게 그려졌고, 시점을 돌리면 둘이 다른 속도로 움직여 해치가 따로 노는 것처럼 보였음
+    /// (화면이 넓을수록 더 심함 → 전체 화면 빌드에서 에디터보다 훨씬 심했음)
+    /// </summary>
+    private void MatchLens()
+    {
+        _cam.usePhysicalProperties = _main.usePhysicalProperties;
+        if (_main.usePhysicalProperties)
+        {
+            _cam.sensorSize = _main.sensorSize;
+            _cam.gateFit = _main.gateFit;
+            _cam.lensShift = _main.lensShift;
+            _cam.focalLength = _main.focalLength;
+        }
+        else _cam.fieldOfView = _main.fieldOfView;
+    }
+
     private void SetupCamera()
     {
         var go = new GameObject("InteriorCamera");
@@ -347,7 +375,7 @@ public class TigerInteriorView : MonoBehaviour
         _cam.cullingMask = 1 << Layer;
         _cam.nearClipPlane = 0.01f;
         _cam.farClipPlane = 8f;
-        _cam.fieldOfView = _main.fieldOfView;
+        MatchLens();
         var data = _cam.GetUniversalAdditionalCameraData();
         data.renderType = CameraRenderType.Overlay;
         data.renderShadows = false;
@@ -580,24 +608,29 @@ public class TigerInteriorView : MonoBehaviour
         bh.Cyl(black, new Vector3(0.12f, floorY + 0.96f, gz - 0.31f), Vector3.up, 0.03f, 0.05f, 8);
 
         // 조종수석 (왼쪽)
-        float dx = -Mathf.Min(hx - 0.35f, 0.6f), dz = hz1 - 0.7f;   // 양옆 탄약고(x ±0.81~)와 겹치지 않게
-        bh.Box(leather, new Vector3(dx, floorY + 0.4f, dz), new Vector3(0.38f, 0.07f, 0.36f));
-        bh.Box(leather, new Vector3(dx, floorY + 0.68f, dz - 0.2f), new Vector3(0.36f, 0.42f, 0.06f), Quaternion.Euler(-10f, 0f, 0f));
-        bh.Bar(dark, new Vector3(dx, floorY, dz), new Vector3(dx, floorY + 0.37f, dz), 0.035f);
-        bh.Wheel(black, dark, new Vector3(dx, floorY + 0.78f, hz1 - 0.38f), new Vector3(0f, 0.55f, -1f).normalized, 0.17f);   // 조향 핸들 (오스트리아식 핸들)
+        float dx = -Mathf.Min(hx - 0.35f, 0.6f);   // 양옆 탄약고(x ±0.81~)와 겹치지 않게
+        // 조종수·무전수 자리: 포탑 바구니(링 안쪽) 앞으로 빼고, 앉은 머리가 차체 천장 밑에 들어가게 좌석을 낮춤
+        // (예전엔 바구니 위쪽·포탑 링 높이까지 머리가 올라와 승무원이 포탑 바닥을 뚫고 나왔음)
+        float dz = Mathf.Clamp(R + 0.12f, hz1 - 0.8f, hz1 - 0.42f);
+        float sh = Mathf.Clamp(H - 1.02f, 0.18f, 0.4f);
+        bh.Box(leather, new Vector3(dx, floorY + sh, dz), new Vector3(0.38f, 0.07f, 0.36f));
+        bh.Box(leather, new Vector3(dx, floorY + sh + 0.28f, dz - 0.2f), new Vector3(0.36f, 0.42f, 0.06f), Quaternion.Euler(-10f, 0f, 0f));
+        bh.Bar(dark, new Vector3(dx, floorY, dz), new Vector3(dx, floorY + sh - 0.03f, dz), 0.035f);
+        bh.Wheel(black, dark, new Vector3(dx, floorY + sh + 0.38f, hz1 - 0.38f), new Vector3(0f, 0.55f, -1f).normalized, 0.17f);   // 조향 핸들 (오스트리아식 핸들)
         bh.Bar(dark, new Vector3(dx, floorY + 0.7f, hz1 - 0.3f), new Vector3(dx, floorY + 0.55f, hz1 - 0.08f), 0.025f);
         bh.Box(black, new Vector3(dx + 0.05f, top - 0.32f, hz1 - 0.04f), new Vector3(0.42f, 0.22f, 0.06f));        // 계기판
         for (int i = 0; i < 4; i++)
             bh.Cyl(paint, new Vector3(dx - 0.12f + i * 0.09f, top - 0.3f, hz1 - 0.075f), Vector3.back, 0.028f, 0.01f, 10);   // 계기 바늘판
         bh.Box(black, new Vector3(dx, top - 0.1f, hz1 - 0.06f), new Vector3(0.3f, 0.08f, 0.1f));                // 조종수 관측창
+        _driverSeat = new Vector3(dx, floorY + sh + 0.035f, dz); _driverWheel = new Vector3(dx, floorY + sh + 0.38f, hz1 - 0.38f); _hullFloorY = floorY; _hullTopY = top;
         for (int s = -1; s <= 1; s += 2)
             bh.Bar(dark, new Vector3(dx + s * 0.12f, floorY + 0.12f, hz1 - 0.2f), new Vector3(dx + s * 0.1f, floorY + 0.28f, hz1 - 0.45f), 0.02f);   // 페달
 
         // 무전수석 (오른쪽): 무전기 두 대, MG34 볼 마운트
         float rxs = -dx;
-        bh.Box(leather, new Vector3(rxs, floorY + 0.4f, dz), new Vector3(0.38f, 0.07f, 0.36f));
-        bh.Box(leather, new Vector3(rxs, floorY + 0.68f, dz - 0.2f), new Vector3(0.36f, 0.42f, 0.06f), Quaternion.Euler(-10f, 0f, 0f));
-        bh.Bar(dark, new Vector3(rxs, floorY, dz), new Vector3(rxs, floorY + 0.37f, dz), 0.035f);
+        bh.Box(leather, new Vector3(rxs, floorY + sh, dz), new Vector3(0.38f, 0.07f, 0.36f));
+        bh.Box(leather, new Vector3(rxs, floorY + sh + 0.28f, dz - 0.2f), new Vector3(0.36f, 0.42f, 0.06f), Quaternion.Euler(-10f, 0f, 0f));
+        bh.Bar(dark, new Vector3(rxs, floorY, dz), new Vector3(rxs, floorY + sh - 0.03f, dz), 0.035f);
         bh.Box(dark, new Vector3(0.24f, floorY + 0.7f, gz + 0.02f), new Vector3(0.34f, 0.03f, 0.46f));          // 무전기 받침 (변속기 위)
         for (int i = 0; i < 2; i++)
         {
@@ -611,6 +644,7 @@ public class TigerInteriorView : MonoBehaviour
         bh.Box(black, mg + new Vector3(0f, -0.02f, -0.28f), new Vector3(0.06f, 0.1f, 0.42f));                    // MG34 총몸
         bh.Box(black, mg + new Vector3(0f, -0.12f, -0.4f), new Vector3(0.035f, 0.12f, 0.05f), Quaternion.Euler(15f, 0f, 0f));   // 손잡이
         bh.Box(canvas, mg + new Vector3(0.08f, -0.14f, -0.25f), new Vector3(0.12f, 0.14f, 0.18f));                // 탄띠 자루
+        _radioSeat = new Vector3(rxs, floorY + sh + 0.035f, dz); _radioGrip = mg + new Vector3(0f, -0.12f, -0.42f); _radioSet = new Vector3(0.24f, floorY + 0.83f, gz - 0.21f);
 
         // ── 뒤: 엔진실 격벽 (보강 리브·점검창·소화기)
         for (float x = -hx + 0.25f; x < hx - 0.1f; x += 0.42f)
@@ -844,6 +878,13 @@ public class TigerInteriorView : MonoBehaviour
         float rzF = Mathf.Clamp(tb.max.z - 0.5f, 0.6f, 1.0f);
         Vector2 cup = new Vector2(eyeL.x, eyeL.z);
         float cr = Mathf.Clamp(cupR - 0.04f, 0.22f, 0.3f);
+        {
+            // 뒤 벽: 바깥 모델 크기에는 포탑 뒤 수납함까지 들어 있어 안이 실제보다 30cm 가까이 깊었음 (1.30m).
+            // 실제 티거처럼 방호틀 끝 바로 뒤에 벽이 오게, 전차장 큐폴라(뒤 왼쪽)가 벽 안에 들어가는 만큼만 남김
+            float u = Mathf.Clamp(cup.x / rx, -0.9f, 0.9f);
+            float needB = (Mathf.Max(0f, -cup.y) + cr + 0.06f) / Mathf.Sqrt(1f - u * u);
+            rzB = Mathf.Min(rzB, Mathf.Max(1.0f, needB));
+        }
         float eyeIn = rimY - 0.05f;
         _turret = turret; _eyeInY = eyeIn; _cupXZ = new Vector2(eyeL.x, eyeL.z);
         Vector3 T = gunPitch != null ? turret.InverseTransformPoint(gunPitch.position) : new Vector3(0f, roofIn - 0.45f, 0.4f);
@@ -923,7 +964,8 @@ public class TigerInteriorView : MonoBehaviour
         }
 
         // ── 링 아래 차체 + 양옆 탄약고
-        float hx = R + 0.55f, hz0 = -R - 0.5f, hz1 = R + 0.5f, hTop = ringY - 0.12f;
+        // 앞칸은 포탑 링 앞으로 넉넉히 (실제 티거 조종수·무전수는 포탑 바구니 앞에 앉음. 예전 R+0.5는 너무 짧아 좌석이 바구니 밑으로 들어갔음)
+        float hx = R + 0.55f, hz0 = -R - 0.5f, hz1 = R + 0.9f, hTop = ringY - 0.12f;
         _hx = hx; _hz0 = hz0; _hz1 = hz1; _hFloor = hullFloor; _hTop = hTop;
         bh.Quad(steel, new Vector3(-hx, hullFloor, hz0), new Vector3(hx, hullFloor, hz0), new Vector3(hx, hTop, hz0), new Vector3(-hx, hTop, hz0));
         bh.Quad(steel, new Vector3(-hx, hullFloor, hz1), new Vector3(hx, hullFloor, hz1), new Vector3(hx, hTop, hz1), new Vector3(-hx, hTop, hz1));
@@ -1001,7 +1043,7 @@ public class TigerInteriorView : MonoBehaviour
         b0.Tube(black, new List<Vector3> { new Vector3(cup.x + cr * 0.55f, lidY, edgeZ + 0.06f), new Vector3(cup.x + cr * 0.6f, lidY - 0.02f, edgeZ + 0.05f), new Vector3(cup.x + cr * 0.72f, lidY - 0.02f, edgeZ + 0.12f), new Vector3(cup.x + cr * 0.76f, lidY, edgeZ + 0.16f) }, 0.007f);
 
         // ── 포수 자리 (포 왼쪽): 앉은 눈높이(엉덩이 위 약 0.78m)가 조준경 접안부에 오게
-        float gx = T.x - 0.5f, gz = T.z - 0.46f - B - 0.3f;   // 조준경 접안부 바로 뒤
+        float gx = T.x + SightX - 0.06f, gz = T.z - B + SightFwd - 0.555f - 0.3f;   // 조준경 접안부 바로 뒤
         // 전차장 자리(큐폴라 아래)와 겹치지 않게: 전차장 자리에서 0.65m 이상 앞으로
         {
             float dx = gx - cup.x, minD = 0.65f;
@@ -1011,8 +1053,19 @@ public class TigerInteriorView : MonoBehaviour
         float seatY = Mathf.Clamp(T.y + 0.07f - 0.8f, floorY + 0.35f, floorY + 0.75f);
         _gunnerSeat = new Vector3(gx, seatY + 0.04f, gz);
         _roofIn = roofIn;
-        _elevWheel = new Vector3(T.x - 0.42f, T.y - 0.28f, T.z - 0.45f - B * 0.9f);
-        _travWheel = new Vector3(T.x - 0.62f, T.y - 0.45f, T.z - 0.28f - B * 0.9f);
+        // 핸들 둘 다 예전보다 30cm 앞으로 (포수 몸에서 너무 뒤·가까이 붙어 있었음). 포수 손은 이 위치를 따라감
+        // 핸들은 포수 자리를 기준으로 (예전엔 포 기준이라 자리가 전차장 때문에 밀리면 핸들만 엉뚱한 데 떠 있었음):
+        //  고저 핸들 = 오른손 앞, 조준경 바로 밑 크래들 옆에 붙음 / 선회 핸들 = 왼손 앞, 선회 기어함에 붙음
+        _elevWheel = new Vector3(T.x + SightX - 0.03f, seatY + 0.42f, gz + 0.36f);
+        // 선회 핸들: 몸 앞 왼쪽 무릎 위. 포탑 링(톱니)과 겹치지 않게 링 안쪽으로 (예전엔 링 높이·링 반지름에 걸쳐 톱니에 파묻혔음)
+        _travWheel = new Vector3(gx - 0.1f, seatY + 0.22f, gz + 0.3f);
+        {
+            Vector2 h2 = new Vector2(_travWheel.x, _travWheel.z);
+            float maxR = R - 0.2f;
+            if (h2.magnitude > maxR) { h2 = h2.normalized * maxR; _travWheel.x = h2.x; _travWheel.z = h2.y; }
+            _travWheel.y = Mathf.Min(_travWheel.y, ringY - 0.15f);
+        }
+        Debug.Log($"[TigerInterior] 포수 자리 ({gx:0.00}, {seatY:0.00}, {gz:0.00}), 고저 핸들 {_elevWheel:F2}, 선회 핸들 {_travWheel:F2}, 조준경 접안부 z {T.z - B + SightFwd - 0.555f:0.00}");
         _loaderStand = new Vector3(T.x + 0.6f, floorY, T.z - 0.34f - B - 0.35f);   // 방호틀 오른쪽 바깥, 포미 뒷면 조금 뒤
         _floorY = floorY;
         _shellCase = caseM; _shellHead = heM; _shellTip = dark; _shellHeadAP = apM; _shellTipAP = whiteM;
@@ -1021,7 +1074,22 @@ public class TigerInteriorView : MonoBehaviour
         b0.Bar(dark, new Vector3(gx, floorY, gz), new Vector3(gx, seatY - 0.04f, gz), 0.045f);
         b0.Box(dark, new Vector3(gx, floorY + 0.01f, gz), new Vector3(0.22f, 0.02f, 0.22f));
         b0.Wheel(black, dark, _elevWheel, Vector3.right, 0.13f);
-        b0.Wheel(black, dark, _travWheel, new Vector3(0.25f, 0.45f, 1f), 0.11f);
+        {
+            // 고저 핸들 받침: 예전엔 핸들만 공중에 떠 있었음 (포수가 앉아 있으면 몸에 가려 안 보였는데, 대신 장전하러 자리를 뜨면 드러남)
+            // 핸들 축 → 직각 기어 상자 → 앞으로 뻗은 구동축 → 포이(trunnion) 왼쪽의 고저 기어함 → 포 받침대에 고정
+            Vector3 ew = _elevWheel;
+            Vector3 elbow = ew + new Vector3(0.075f, 0f, 0f);
+            // 구동축은 조준경 밑 고저 기어함(포 모형 쪽, 포이 옆)으로 올라감
+            Vector3 mount = new Vector3(T.x + SightX, T.y - 0.07f, T.z - 0.1f);
+            Vector3 gear = new Vector3(elbow.x, elbow.y, Mathf.Max(elbow.z + 0.12f, mount.z - 0.12f));
+            b0.Cyl(dark, ew + new Vector3(0.04f, 0f, 0f), Vector3.right, 0.016f, 0.08f, 8);
+            b0.Box(steel, elbow, new Vector3(0.07f, 0.09f, 0.09f));
+            b0.Bar(dark, elbow, gear, 0.026f);
+            b0.Box(steel, gear, new Vector3(0.1f, 0.12f, 0.12f));
+            b0.Bar(dark, gear, mount, 0.026f);                                   // 기어함 → 조준경 밑 받침
+            b0.Box(steel, mount, new Vector3(0.09f, 0.06f, 0.09f));
+        }
+        b0.Wheel(black, dark, _travWheel, new Vector3(0.15f, 0.5f, -1f), 0.11f);   // 손잡이가 포수 쪽
         b0.Box(steel, _travWheel + new Vector3(0f, -0.07f, 0.23f), new Vector3(0.14f, 0.24f, 0.3f));
         b0.Box(steel, _travWheel + new Vector3(0f, -0.07f, 0.43f), new Vector3(0.1f, 0.1f, 0.12f));
         b0.Box(dark, new Vector3(gx + 0.05f, floorY + 0.06f, gz + 0.42f), new Vector3(0.26f, 0.1f, 0.2f), Quaternion.Euler(-15f, 0f, 0f));
@@ -1471,13 +1539,40 @@ public class TigerInteriorView : MonoBehaviour
                 }
             }
             // 포수 조준경 TZF 9b: 포방패에서 포수 눈까지 긴 관
-            float s0 = z0 - 0.4f, s1 = 0.6f;
-            g.Cyl(steel, new Vector3(-0.28f, 0.06f, (s0 + s1) * 0.5f), Vector3.forward, 0.042f, s1 - s0, 12);
-            g.Box(dark, new Vector3(-0.28f, 0.06f, z0 - 0.38f), new Vector3(0.1f, 0.12f, 0.12f));
-            g.Cyl(black, new Vector3(-0.28f, 0.07f, z0 - 0.46f), Vector3.forward, 0.03f, 0.06f, 10);
-            g.Box(leather, new Vector3(-0.28f, 0.13f, z0 - 0.47f), new Vector3(0.12f, 0.035f, 0.05f));
-            g.Cyl(steel, new Vector3(-0.2f, 0.06f, z0 - 0.3f), Vector3.right, 0.025f, 0.08f, 8);
-            for (float zz = s0 + 0.2f; zz < s1; zz += 0.35f) g.Bar(dark, new Vector3(-0.28f, 0.03f, zz), new Vector3(-0.2f, -0.02f, zz), 0.02f);   // 조준경 받침
+            // 접안부는 포미 옆이 아니라 포미 앞쪽(크래들 옆)에: 예전엔 폐쇄기 뒤까지 튀어나와 포수 머리보다 뒤에 있었음
+            float zs = z0 + SightFwd;
+            float s0 = zs - 0.4f, s1 = 0.6f;
+            g.Cyl(steel, new Vector3(SightX, 0.06f, (s0 + s1) * 0.5f), Vector3.forward, 0.05f, s1 - s0, 14);
+            g.Cyl(dark, new Vector3(SightX, 0.06f, s1 - 0.05f), Vector3.forward, 0.06f, 0.1f, 14);           // 앞쪽 대물렌즈 고리 (포방패 쪽)
+            for (float zz = s0 + 0.15f; zz < s1 - 0.1f; zz += 0.3f) g.Cyl(dark, new Vector3(SightX, 0.06f, zz), Vector3.forward, 0.058f, 0.025f, 14);   // 관 이음 고리
+            // 접안부 머리: 쌍안식 (TZF 9b) — 큰 상자 + 눈 두 개(고무 눈받이) + 이마 받침 + 배율·조준선 조절 손잡이
+            Vector3 head = new Vector3(SightX, 0.065f, zs - 0.38f);
+            g.Box(dark, head, new Vector3(0.17f, 0.15f, 0.15f));
+            g.Box(steel, head + new Vector3(0f, 0.085f, 0.02f), new Vector3(0.15f, 0.02f, 0.11f));            // 윗덮개
+            foreach (float ex in new[] { -0.042f, 0.042f })
+            {
+                g.Cyl(black, new Vector3(SightX + ex, 0.065f, zs - 0.48f), Vector3.forward, 0.03f, 0.07f, 12);   // 접안 렌즈 관
+                g.Cyl(black, new Vector3(SightX + ex, 0.065f, zs - 0.53f), Vector3.forward, 0.036f, 0.035f, 12); // 고무 눈받이
+                g.Cyl(steel, new Vector3(SightX + ex, 0.065f, zs - 0.549f), Vector3.forward, 0.02f, 0.004f, 12); // 렌즈 (반짝)
+            }
+            g.Box(dark, new Vector3(SightX, 0.065f, zs - 0.47f), new Vector3(0.05f, 0.05f, 0.05f));            // 두 눈 사이 다리
+            {
+                // 말굽 모양 이마·눈 받침 (가죽 덧댄 고무): 두 눈받이 위를 둥글게 감쌈
+                var arc = new List<Vector3>();
+                for (int i = 0; i <= 12; i++)
+                {
+                    float a = Mathf.Lerp(-25f, 205f, i / 12f) * Mathf.Deg2Rad;
+                    arc.Add(new Vector3(SightX + Mathf.Cos(a) * 0.1f, 0.06f + Mathf.Sin(a) * 0.075f, zs - 0.555f));
+                }
+                g.Tube(leather, arc, 0.022f, 8);
+                g.Bar(dark, new Vector3(SightX, 0.135f, zs - 0.555f), new Vector3(SightX, 0.13f, zs - 0.45f), 0.016f);   // 받침을 머리 상자에 거는 팔
+            }
+            g.Cyl(steel, head + new Vector3(0.1f, 0f, 0.03f), Vector3.right, 0.028f, 0.04f, 10);               // 오른쪽: 조준선 조절 손잡이
+            g.Cyl(steel, head + new Vector3(-0.1f, 0.02f, 0f), Vector3.right, 0.022f, 0.035f, 10);             // 왼쪽: 배율 전환 손잡이
+            for (float zz = s0 + 0.2f; zz < s1; zz += 0.35f) g.Bar(dark, new Vector3(SightX, 0.03f, zz), new Vector3(-0.2f, -0.02f, zz), 0.022f);   // 조준경 받침
+            // 고저 기어함 연결 받침 (포이 근처, 조준경 바로 밑): 포수 고저 핸들의 구동축이 여기로 들어옴. 포이 바로 옆이라 포를 올리고 내려도 거의 안 움직임
+            g.Box(steel, new Vector3(SightX, -0.03f, -0.1f), new Vector3(0.11f, 0.08f, 0.18f));
+            g.Bar(dark, new Vector3(SightX, -0.03f, -0.1f), new Vector3(-0.2f, -0.03f, -0.1f), 0.03f);
             _gunRoot = Emit(g, gunPitch, "TigerInterior_Gun");
             // 쐐기식 폐쇄기: 따로 움직임 (쏘면 아래로 열리고, 장전하면 위로 닫힘 — TigerInteriorCrew)
             var w = new MB();

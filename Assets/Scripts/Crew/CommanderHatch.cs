@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -121,6 +122,7 @@ public class CommanderHatch : MonoBehaviour
         float duckWant = _duckWant && _inside > 0.9f && !(cc != null && cc.IsZooming) ? 1f : 0f;
         _duck = Mathf.MoveTowards(_duck, duckWant, Time.deltaTime * 2.2f);
         CommanderCameraStabilizer.HatchDrop = (_drop > 0f ? _drop : dropHeight) * Mathf.SmoothStep(0f, 1f, _inside) + DuckDepth * Mathf.SmoothStep(0f, 1f, _duck);
+        UpdateCupolaCut();
         UpdateNearClip();
 
         if (_landAt > 0f && Time.time >= _landAt) { _landAt = -1f; Play(_land, 0.9f); }
@@ -143,8 +145,94 @@ public class CommanderHatch : MonoBehaviour
         if (_nearOrig < 0f) _nearOrig = cc.Cam.nearClipPlane;
         float k = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.35f, 0.9f, _inside));
         float want = Mathf.Lerp(_nearOrig, Mathf.Max(_nearOrig, 0.55f), k);
+        // 3D 포탑 내부가 보이는 동안은 자르지 않음: 내부 벽이 앞을 다 가려 관측창으로만 밖이 보이므로 필요 없고,
+        // 자르는 면은 시선을 따라 돌아서 잘리다 만 바깥 큐폴라·해치 조각이 시점을 따라 움직여 보였음
+        if (TigerInteriorView.Active) want = _cupolaCut ? Mathf.Min(_nearOrig, 0.1f) : Mathf.Max(_nearOrig, 0.45f);   // 큐폴라를 못 잘랐으면 가까운 것만 잘라 냄
         if (!Mathf.Approximately(cc.Cam.nearClipPlane, want)) cc.Cam.nearClipPlane = want;
     }
+    // ── 안에 있을 때 바깥 포탑 모델의 큐폴라 부분만 빼고 그림 ─────────────
+    // 티거 포탑은 큐폴라·해치까지 한 덩어리 모델이라, 안에서 관측창 밖을 보면 바깥 큐폴라 벽이 창을 막음.
+    // 포탑 전체를 숨기면 어색하고(포신만 떠 있음), 가까운 것을 잘라 내면 자르는 면이 시선을 따라 돌아 조각이 따라다님
+    // → 큐폴라 원기둥 안쪽 면만 뺀 사본 메시를 만들어 들어가 있는 동안만 바꿔 끼움 (모델 Read/Write 필요)
+    private Transform _cupTurret;
+    private Vector3 _cupRimLocal;
+    private float _cupR = 0.29f;
+    private bool _cupolaCut;
+    private readonly Dictionary<MeshFilter, Mesh> _cutOrig = new Dictionary<MeshFilter, Mesh>();
+    private static readonly Dictionary<Mesh, Mesh> _cutCache = new Dictionary<Mesh, Mesh>();
+
+    private void UpdateCupolaCut()
+    {
+        bool want = TigerInteriorView.Active && _cupTurret != null;
+        if (want == _cupolaCut) return;
+        if (want)
+        {
+            Transform gun = _gunner != null ? _gunner.GunPitchTransform : null;
+            Vector3 up = Vector3.up;   // 포탑 좌표
+            float R = _cupR + 0.12f, bottom = _cupRimLocal.y - 0.5f;
+            int cut = 0;
+            foreach (var mf in _cupTurret.GetComponentsInChildren<MeshFilter>())
+            {
+                var mesh = mf.sharedMesh;
+                if (mesh == null || mf.gameObject.layer == TigerInteriorView.Layer) continue;
+                if (gun != null && mf.transform.IsChildOf(gun)) continue;
+                if (mf.GetComponentInParent<CupolaHatchLid>() != null) continue;
+                if (!mesh.isReadable) continue;
+                Matrix4x4 toTurret = _cupTurret.worldToLocalMatrix * mf.transform.localToWorldMatrix;
+                // 이 부품이 큐폴라 근처에 있는지 먼저 (멀면 건너뜀)
+                Bounds b = mesh.bounds; Vector3 bc = toTurret.MultiplyPoint3x4(b.center);
+                if (new Vector2(bc.x - _cupRimLocal.x, bc.z - _cupRimLocal.z).magnitude > b.extents.magnitude * 1.5f + R + 1f) continue;
+                if (!_cutCache.TryGetValue(mesh, out var cm))
+                {
+                    cm = MakeCut(mesh, toTurret, R, bottom);
+                    _cutCache[mesh] = cm;
+                }
+                if (cm == null) continue;
+                _cutOrig[mf] = mesh;
+                mf.sharedMesh = cm;
+                cut++;
+            }
+            _cupolaCut = cut > 0;
+            if (!_cupolaCut) { _cupolaCut = false; }
+            Debug.Log($"[CommanderHatch] 안에서 바깥 큐폴라 빼고 그림: 부품 {cut}개 (반지름 {R:0.00}m)");
+            if (!_cupolaCut) return;
+        }
+        else
+        {
+            foreach (var kv in _cutOrig) if (kv.Key != null) kv.Key.sharedMesh = kv.Value;
+            _cutOrig.Clear();
+            _cupolaCut = false;
+        }
+    }
+
+    /// <summary>큐폴라 원기둥(가운데에서 반지름 R, 높이 bottom 위) 안에 든 삼각형을 뺀 사본. 뺄 게 없으면 null</summary>
+    private Mesh MakeCut(Mesh src, Matrix4x4 toTurret, float R, float bottom)
+    {
+        var verts = src.vertices;
+        var inside = new bool[verts.Length];
+        for (int i = 0; i < verts.Length; i++)
+        {
+            Vector3 p = toTurret.MultiplyPoint3x4(verts[i]);
+            inside[i] = p.y > bottom && new Vector2(p.x - _cupRimLocal.x, p.z - _cupRimLocal.z).magnitude < R;
+        }
+        var dst = Instantiate(src);
+        dst.name = src.name + "_NoCupola";
+        bool any = false;
+        for (int sm = 0; sm < src.subMeshCount; sm++)
+        {
+            var tris = src.GetTriangles(sm);
+            var keep = new List<int>(tris.Length);
+            for (int t = 0; t < tris.Length; t += 3)
+            {
+                if (inside[tris[t]] && inside[tris[t + 1]] && inside[tris[t + 2]]) { any = true; continue; }
+                keep.Add(tris[t]); keep.Add(tris[t + 1]); keep.Add(tris[t + 2]);
+            }
+            dst.SetTriangles(keep, sm);
+        }
+        if (!any) { Destroy(dst); return null; }
+        return dst;
+    }
+
     private float _lidOpen = 1f;
 
     private void UpdateLid()
@@ -162,6 +250,7 @@ public class CommanderHatch : MonoBehaviour
             if (!found) { rim = eye - turret.up * 0.75f; r = 0.29f; }
             // 들어가면 눈이 큐폴라 테두리보다 5cm 아래로 (관측창이 테두리 바로 밑에 있음)
             _drop = Mathf.Clamp(Vector3.Dot(eye - rim, turret.up) + 0.05f, 0.3f, 0.95f);
+            _cupTurret = turret; _cupRimLocal = turret.InverseTransformPoint(rim); _cupR = Mathf.Min(r, 0.29f);
             Debug.Log($"[CommanderHatch] 큐폴라 {(found ? "찾음" : "못 찾음(어림값)")} — 들어가면 눈을 {_drop:0.00}m 내림");
             var mr = turret.GetComponentInChildren<MeshRenderer>();
             _lid = CupolaHatchLid.Build(turret, rim, Mathf.Min(r, 0.29f), turret.forward, mr != null ? mr.sharedMaterial : null);

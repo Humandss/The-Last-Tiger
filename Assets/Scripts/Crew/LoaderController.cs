@@ -90,9 +90,10 @@ public class LoaderController : MonoBehaviour, ITankLoader
         if (!isAI && soundController != null)
         {
             // 장전 소리는 장전 시간에 맞춰 (끝나는 순간 = 폐쇄기가 닫히는 순간)
+            // 포수가 대신 장전하면(장전수 자리 빔) 폐쇄기는 끝나기 2초 전에 닫힘 → 소리 끝도 그때에 맞춤
             soundController.PlayReloadTimed(
-                () => (1f - loading01) * Mathf.Max(0.01f, reloadTime * reloadTimeMulSmoothed),
-                reloadTime * reloadTimeMulSmoothed);
+                () => (BreechCloseAt01 - loading01) * ReloadSeconds,
+                reloadTime * reloadTimeMulSmoothed * BreechCloseAt01);
             if (type == AmmoType.AP) soundController.PlayAPLoad();
             else if (type == AmmoType.HE) soundController.PlayHELoad();
             else return;
@@ -139,7 +140,16 @@ public class LoaderController : MonoBehaviour, ITankLoader
         isLoaded = true;
 
         Debug.Log($"[Loader] Reload complete {shellType}");
-        if(!isAI && !loaderDead) soundController.PlayReloadCrewVoice();
+        if (!isAI && soundController != null)
+        {
+            // 장전수가 없으면(전사) 대신 장전한 포수가 "장전 완료!"를 외침. 포수도 없으면 조용
+            if (!SeatEmpty) soundController.PlayReloadCrewVoice();
+            else
+            {
+                if (_crew == null) _crew = FindObjectOfType<PlayerCrewManager>();
+                if (_crew == null || _crew.IsGunnerAvailable()) soundController.PlayReloadCrewVoice(byGunner: true);
+            }
+        }
         co = null;
     }
 
@@ -196,6 +206,16 @@ public class LoaderController : MonoBehaviour, ITankLoader
             default: return null;
         }
     }
+
+    /// <summary>장전수 자리가 비었는지 (장전수 전사 → 포수가 대신 장전)</summary>
+    private PlayerCrewManager _crew;
+    public bool SeatEmpty => loaderDead || loaderHpRatio <= 0.001f;
+    /// <summary>포수가 대신 장전할 때: 폐쇄기는 장전이 끝나기 이만큼 전에 닫히고(철컥 소리), 남은 시간에 포수가 자리로 돌아감</summary>
+    public const float StandInCloseLead = 2f;
+    /// <summary>지금 장전에 걸리는 전체 시간 (초)</summary>
+    public float ReloadSeconds => Mathf.Max(0.01f, reloadTime * reloadTimeMulSmoothed);
+    /// <summary>폐쇄기가 닫히는 진행도 (보통 1 = 장전 끝, 포수가 대신 장전하면 끝나기 2초 전)</summary>
+    public float BreechCloseAt01 => SeatEmpty ? Mathf.Clamp(1f - StandInCloseLead / ReloadSeconds, 0.5f, 1f) : 1f;
 
     public void SetLoaderState(bool dead, float hpRatio)
     {

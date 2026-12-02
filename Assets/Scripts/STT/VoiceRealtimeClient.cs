@@ -175,6 +175,7 @@ public class VoiceRealtimeClient : MonoBehaviour
             }
         };
 
+        sock.Log.Output = (_, __) => { };   // 서버가 꺼져 있을 때 재연결마다 FATAL 로그가 쌓이지 않게 (우리 쪽 경고는 끊길 때 한 번)
         sock.ConnectAsync();
     }
 

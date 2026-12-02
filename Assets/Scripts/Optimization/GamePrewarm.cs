@@ -9,19 +9,13 @@ using UnityEngine;
 ///  ① 코드로 만드는 이펙트 (포구 화염, 도탄 불꽃·흙, 기관총, 유폭·화재, 실내 피격·연기)의 재질·파티클
 ///  ② 씬의 프리팹 이펙트(폭발·화재·연기·포탄 등)를 풀에 꺼진 채로 몇 개씩 만들어 둠
 ///  ③ 이펙트들을 카메라 앞에 보이지 않을 만큼 흐리게 한 번 그려 셰이더를 그래픽카드에 올려 둠 (+ 로드된 셰이더 전부 준비)
-///  ④ 비명·귀울림·실내 피격음·장전음·무전 음성 같은 소리를 메모리에 미리 올림
+///  (소리는 미리 안 불러옴: 폴더째 불러오면 압축 푸느라 수십 초 걸림)
 ///  ⑤ 빌드에서는 일반 로그에 스택 트레이스를 붙이지 않음 (로그가 몰릴 때 끊기는 원인)
 /// 프레임마다 조금씩 나눠서 함 (한 번에 하면 그 순간 화면이 멈춤). GameFlowBootstrap이 붙임.
 /// </summary>
 public class GamePrewarm : MonoBehaviour
 {
     [SerializeField] private int poolCountPerPrefab = 3;
-
-    private static readonly string[] AudioFolders =
-    {
-        "Sound/CrewScream", "Sound/ShellShock", "Sound/Interior", "Sound/GroundHit", "Sound/GunReport",
-        "Sound/Reload", "Voice/Crew"
-    };
 
     /// <summary>미리 만들기가 끝났는지</summary>
     public static bool Done { get; private set; }
@@ -72,24 +66,9 @@ public class GamePrewarm : MonoBehaviour
         Safe(Shader.WarmupAllShaders);
         yield return null;
 
-        // ④ 소리
-        int clips = 0;
-        foreach (var folder in AudioFolders)
-        {
-            AudioClip[] all = null;
-            Safe(() => all = Resources.LoadAll<AudioClip>(folder));
-            if (all == null) continue;
-            foreach (var c in all)
-            {
-                if (c == null) continue;
-                if (c.loadState == AudioDataLoadState.Unloaded) c.LoadAudioData();
-                clips++;
-            }
-            yield return null;
-        }
-
+        // ④ 소리는 미리 불러오지 않음: 폴더째 불러오면 압축을 다 푸느라 36초가 걸렸음 (빌드 로그). 하나씩 처음 쓸 때 읽는 건 짧음
         Done = true;
-        Debug.Log($"[Prewarm] 미리 만들기 끝: 프리팹 이펙트 {pooled}종 × {poolCountPerPrefab}, 소리 {clips}개, {Time.realtimeSinceStartup - t0:0.0}초");
+        Debug.Log($"[Prewarm] 미리 만들기 끝: 프리팹 이펙트 {pooled}종 × {poolCountPerPrefab}, {Time.realtimeSinceStartup - t0:0.0}초");
     }
 
     /// <summary>씬 안 컴포넌트들이 들고 있는 이펙트 프리팹 (파티클이 든 프리팹만, 씬 오브젝트 제외)</summary>

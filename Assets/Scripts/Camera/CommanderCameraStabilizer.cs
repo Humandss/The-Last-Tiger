@@ -39,7 +39,10 @@ public class CommanderCameraStabilizer : MonoBehaviour
         Vector3 targetWorld = transform.parent.TransformPoint(_localOffset) - _hull.up * HatchDrop;
         Vector3 targetLocal = _hull.InverseTransformPoint(targetWorld);
 
-        if (!_init || (targetLocal - _smoothed).sqrMagnitude > snapDistance * snapDistance)
+        // 해치 안: 늦게 따라가지 않고 포탑에 딱 붙임. 실내 모형(큐폴라·관측창)은 포탑에 붙어 있어서, 카메라만 늦게 따라가면
+        // 시점을 돌릴 때(눈 위치도 조금 움직임) 큐폴라가 출렁이며 따라다니는 것처럼 보였음 (프레임이 높은 빌드에서 더 심함)
+        bool inside = CommanderHatch.Inside01 > 0.3f;
+        if (!_init || inside || (targetLocal - _smoothed).sqrMagnitude > snapDistance * snapDistance)
         {
             _smoothed = targetLocal; _vel = Vector3.zero; _init = true;
         }
