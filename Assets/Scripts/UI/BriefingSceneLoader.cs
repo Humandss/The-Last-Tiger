@@ -78,10 +78,10 @@ public class BriefingSceneLoader : MonoBehaviour
         // 1. 암전
         yield return FadeBlack(blackFadeDuration);
 
-        // 스킵: 카드 없이 바로 전환
+        // 스킵: 카드를 한 번에 띄우고 바로 전환 (카드·로딩 표시는 게임 씬에서 미리 만들기가 끝날 때까지 남음)
         if (_skipped)
         {
-            foreach (var cg in _cardLines) cg.alpha = 0f;
+            foreach (var cg in _cardLines) cg.alpha = 1f;
             goto load;
         }
 
@@ -106,16 +106,7 @@ public class BriefingSceneLoader : MonoBehaviour
             StopCoroutine(dotsRoutine);
         }
 
-        // 4. 카드 전체 동시 페이드아웃
-        float t = 0f;
-        while (t < cardFadeOutDuration)
-        {
-            t += Time.unscaledDeltaTime;
-            float a = 1f - Mathf.Clamp01(t / cardFadeOutDuration);
-            foreach (var cg in _cardLines) cg.alpha = a;
-            yield return null;
-        }
-        foreach (var cg in _cardLines) cg.alpha = 0f;
+        // 4. 카드는 지우지 않고 그대로 들고 감 → 게임 씬에서 미리 만들기(GamePrewarm)가 끝나면 SceneFadeIn이 함께 걷어 냄
 
         load:
 

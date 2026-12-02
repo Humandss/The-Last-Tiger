@@ -142,7 +142,7 @@ public class InteriorAudio : MonoBehaviour
             s.volume = t.baseVol * ext;
             t.lastSet = s.volume;
 
-            if (t.twin == null) t.twin = MakeTwin(s);
+            if (t.twin == null) { t.twin = MakeTwin(s); s.priority = 0; }   // 내 엔진은 늘 들려야 함: 우선순위 최고 (소리가 32개 넘게 겹치면 낮은 것부터 꺼짐)
             var tw = t.twin;
             if (inside <= 0.001f || !s.isPlaying)
             {
@@ -174,7 +174,7 @@ public class InteriorAudio : MonoBehaviour
         tw.minDistance = s.minDistance;
         tw.maxDistance = s.maxDistance;
         tw.dopplerLevel = 0f;
-        tw.priority = s.priority;
+        tw.priority = 0;   // 실내 엔진은 동시 재생 수가 넘쳐도 꺼지지 않게 (기관총·포성이 많을 때 엔진이 뚝 끊기던 원인)
         tw.spread = s.spread;
         return tw;
     }

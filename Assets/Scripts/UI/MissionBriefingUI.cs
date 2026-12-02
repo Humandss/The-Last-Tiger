@@ -124,23 +124,23 @@ public class MissionBriefingUI : MonoBehaviour
 
         // ② 헤더
         yield return ShowHeader();
-        yield return new WaitForSecondsRealtime(sectionPause);
+        yield return Wait(sectionPause);
 
         // ③ 상황 (타자기)
         yield return ShowSection("[ 상황 ]",
             data ? data.situationLines : new string[0],
             bodyColor, typewriter: true, linePause: situationLinePause);
-        yield return new WaitForSecondsRealtime(sectionPause);
+        yield return Wait(sectionPause);
 
         // ④ 임무 목표
         yield return ShowSection("[ 임무 ]",
             BuildNumberedList(data ? data.objectives : new string[0]),
             objectiveColor, typewriter: false, linePause: objectiveStagger, lineSpacing: 18f);
-        yield return new WaitForSecondsRealtime(sectionPause);
+        yield return Wait(sectionPause);
 
         // ⑤ 전차장 발언
         yield return ShowRemarks();
-        yield return new WaitForSecondsRealtime(0.4f);
+        yield return Wait(0.4f);
 
         // ⑥ 출격 버튼
         yield return ShowButton();
@@ -180,30 +180,30 @@ public class MissionBriefingUI : MonoBehaviour
             _nextY -= size + 14f;  // 로고 높이만큼 _nextY 직접 갱신
 
             yield return FadeInCg(logoCg, headerStagger);
-            yield return new WaitForSecondsRealtime(headerStagger * 0.3f);
+            yield return Wait(headerStagger * 0.3f);
         }
 
         // 분류 라인 — 이후는 모두 NextY() 흐름
         var cgClass = AddLabel(data.classification, headerDimColor, baseFontSize - 2,
                                TextAnchor.UpperCenter, y: NextY());
         yield return FadeInCg(cgClass, headerStagger * 0.5f);
-        yield return new WaitForSecondsRealtime(headerStagger);
+        yield return Wait(headerStagger);
 
         _nextY -= 6f;
         AddDivider(y: NextY(), color: accentColor, width: 700f);
-        yield return new WaitForSecondsRealtime(0.2f);
+        yield return Wait(0.2f);
 
         _nextY -= 4f;
         var cgMission = AddLabel(data.missionName, accentColor, baseFontSize + 8,
                                  TextAnchor.UpperCenter, y: NextY(), bold: true);
         yield return FadeInCg(cgMission, headerStagger);
-        yield return new WaitForSecondsRealtime(headerStagger * 0.5f);
+        yield return Wait(headerStagger * 0.5f);
 
         _nextY -= 4f;
         var cgDate = AddLabel(data.dateLocation, headerDimColor, baseFontSize - 1,
                               TextAnchor.UpperCenter, y: NextY());
         yield return FadeInCg(cgDate, headerStagger);
-        yield return new WaitForSecondsRealtime(0.3f);
+        yield return Wait(0.3f);
 
         _nextY -= 6f;
         AddDivider(y: NextY(), color: new Color(0.35f, 0.35f, 0.35f, 1f), width: 700f);
@@ -217,7 +217,7 @@ public class MissionBriefingUI : MonoBehaviour
         var cgTitle = AddLabel(title, accentColor, baseFontSize - 1,
                                TextAnchor.UpperLeft, y: startY, leftMargin: true);
         yield return FadeInCg(cgTitle, 0.3f);
-        yield return new WaitForSecondsRealtime(0.25f);
+        yield return Wait(0.25f);
         _nextY -= 36f;
 
         foreach (string line in lines)
@@ -236,7 +236,7 @@ public class MissionBriefingUI : MonoBehaviour
                                       TextAnchor.UpperLeft, y: y, leftMargin: true);
                 yield return FadeInCg(cgLine, 0.3f);
             }
-            yield return new WaitForSecondsRealtime(linePause);
+            yield return Wait(linePause);
             _nextY -= lineSpacing;
         }
     }
@@ -249,7 +249,7 @@ public class MissionBriefingUI : MonoBehaviour
         float startY = NextY() - 10f;
         _nextY = startY;
         AddDivider(y: startY + 10f, color: new Color(0.35f, 0.35f, 0.35f, 1f), width: 700f);
-        yield return new WaitForSecondsRealtime(0.3f);
+        yield return Wait(0.3f);
 
         foreach (var remark in data.remarks)
         {
@@ -262,7 +262,7 @@ public class MissionBriefingUI : MonoBehaviour
             var cgRemark = AddLabel(rich, bodyColor, baseFontSize,
                                     TextAnchor.UpperLeft, y: y, leftMargin: true, richText: true);
             yield return FadeInCg(cgRemark, 0.4f);
-            yield return new WaitForSecondsRealtime(remark.pauseAfter);
+            yield return Wait(remark.pauseAfter);
             _nextY -= 40f;
         }
     }
@@ -318,10 +318,32 @@ public class MissionBriefingUI : MonoBehaviour
         btn.colors = colors;
         btn.onClick.AddListener(OnStartClicked);
 
+        _btnShown = true;
         yield return FadeCg(btnCg, 0f, 1f, buttonFadeIn);
     }
 
-    private void OnStartClicked()  => StartCoroutine(FinishBriefing());
+    private void OnStartClicked()
+    {
+        if (_finishing) return;
+        _finishing = true;
+        StartCoroutine(FinishBriefing());
+    }
+
+    // ── 아무 키: 글이 나오는 중이면 남은 글을 한 번에 다 띄움, 다 나왔으면(출격 버튼) 출격 ──
+    private bool _fast, _btnShown, _finishing;
+
+    private void Update()
+    {
+        if (_finishing || TitleScreenUI.IsShowing || !Input.anyKeyDown) return;
+        if (_btnShown) OnStartClicked();
+        else _fast = true;
+    }
+
+    private IEnumerator Wait(float seconds)
+    {
+        float t = 0f;
+        while (t < seconds && !_fast) { t += Time.unscaledDeltaTime; yield return null; }
+    }
 
     private IEnumerator FinishBriefing()
     {
@@ -543,6 +565,7 @@ public class MissionBriefingUI : MonoBehaviour
             {
                 _typewriterSrc.PlayOneShot(data.typewriterClip, data.typewriterVolume);
             }
+            if (_fast) { target.text = fullText; yield break; }
             yield return new WaitForSecondsRealtime(typewriterInterval);
         }
     }
@@ -556,7 +579,7 @@ public class MissionBriefingUI : MonoBehaviour
         if (cg == null) yield break;
         cg.alpha = from;
         float elapsed = 0f;
-        while (elapsed < duration)
+        while (elapsed < duration && !(_fast && to > from))   // 빨리 넘기는 중이면 나타나기는 바로
         {
             elapsed  += Time.unscaledDeltaTime;
             cg.alpha  = Mathf.Lerp(from, to, elapsed / duration);

@@ -176,6 +176,8 @@ public class PoolManager : MonoBehaviour
             prefabToPool.Add(prefab, queue);
         }
 
+        while (queue.Count > 0 && queue.Peek() == null) queue.Dequeue();   // 씬이 바뀌며 파괴된 것은 버림
+
         GameObject obj;
         if (queue.Count > 0)
         {
@@ -226,6 +228,26 @@ public class PoolManager : MonoBehaviour
         if (instance == null) return;
         StartCoroutine(CoReturnDelayed(instance, delay, GetGeneration(instance)));
     }
+
+    /// <summary>
+    /// 미리 꺼진 채로 만들어 풀에 넣어 둠 (처음 쓸 때 Instantiate로 멈칫하지 않게). 꺼진 부모 아래에서 만들어
+    /// Awake·소리·파티클이 미리 돌지 않음. 이미 그만큼 있으면 더 만들지 않음.
+    /// </summary>
+    public void Prewarm(GameObject prefab, int count)
+    {
+        if (prefab == null) return;
+        if (!prefabToPool.TryGetValue(prefab, out var queue)) { queue = new Queue<GameObject>(); prefabToPool.Add(prefab, queue); }
+        if (_prewarmHolder == null) { _prewarmHolder = new GameObject("PoolPrewarmHolder"); _prewarmHolder.SetActive(false); }
+        for (int i = queue.Count; i < count; i++)
+        {
+            var obj = Instantiate(prefab, _prewarmHolder.transform);
+            obj.SetActive(false);
+            obj.transform.SetParent(null, false);
+            instanceToPrefab[obj] = prefab;
+            queue.Enqueue(obj);
+        }
+    }
+    private GameObject _prewarmHolder;
 
     private GameObject CreateInstance(GameObject prefab)
     {

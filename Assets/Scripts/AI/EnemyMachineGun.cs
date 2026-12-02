@@ -249,6 +249,9 @@ public static class EnemyMgFx
 {
     private static ParticleSystem _ps, _dust;
 
+    /// <summary>게임 시작 로딩 때 미리 만들어 둠 (GamePrewarm)</summary>
+    public static bool Prewarm() => Ensure();
+
     private static bool Ensure()
     {
         if (_ps != null) return true;

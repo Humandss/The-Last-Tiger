@@ -16,6 +16,9 @@ using UnityEngine.UI;
 /// </summary>
 public class IntroCutscene : MonoBehaviour
 {
+    /// <summary>컷씬 건너뛰기: 아무 키·마우스 (ESC는 일시정지 메뉴용이라 제외)</summary>
+    public static bool SkipKey() => Input.anyKeyDown && !Input.GetKeyDown(KeyCode.Escape);
+
     public static bool Active { get; private set; }
     /// <summary>컷씬에서 전차장의 "전투 준비" 대사를 이미 했는지 (시작 보고 순서에서 중복 재생 안 함)</summary>
     public static bool CommanderLineDone { get; private set; }
@@ -68,7 +71,7 @@ public class IntroCutscene : MonoBehaviour
         _line.supportRichText = true;
         var lo = _line.gameObject.AddComponent<Outline>(); lo.effectColor = new Color(0, 0, 0, 0.9f); lo.effectDistance = new Vector2(1f, -1f);
         _lineCg = _line.gameObject.AddComponent<CanvasGroup>(); _lineCg.alpha = 0f;
-        var skipT = RuntimeUIKit.AddText(cg.transform, "Space  건너뛰기", 16, new Color(1f, 1f, 1f, 0.45f), new Vector2(780f, -505f), new Vector2(300f, 30f), TextAnchor.MiddleRight);
+        var skipT = RuntimeUIKit.AddText(cg.transform, "아무 키  건너뛰기", 16, new Color(1f, 1f, 1f, 0.45f), new Vector2(780f, -505f), new Vector2(300f, 30f), TextAnchor.MiddleRight);
         var fader = Fader(cg.transform);
         top.sizeDelta = bottom.sizeDelta = new Vector2(0f, BarHeight);
 
@@ -136,7 +139,7 @@ public class IntroCutscene : MonoBehaviour
             if (PauseMenuUI.IsOpen) { yield return null; continue; }
             t += Time.unscaledDeltaTime;
             if (tank == null) break;
-            if (t > 1.5f && t < glideAt && Input.GetKeyDown(KeyCode.Space)) { t = glideAt; said = true; }
+            if (t > 1.5f && t < glideAt && SkipKey()) { t = glideAt; said = true; }
             if (!engineStarted && t > 0.2f) { engineStarted = true; PlayerTankSoundController.HoldEngineStart = false; }   // 컷씬 초반 시동
 
             Vector3 rimW = turret.TransformPoint(rimL);

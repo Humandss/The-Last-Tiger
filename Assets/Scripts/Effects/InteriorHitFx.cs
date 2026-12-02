@@ -139,6 +139,9 @@ public static class InteriorHitFx
         for (int i = 0; i < lights.Length; i++) if (lights[i] != null && lights[i].name == "InteriorLight") lights[i].intensity = orig[i];
     }
 
+    /// <summary>게임 시작 로딩 때 미리 만들어 둠 (GamePrewarm)</summary>
+    public static bool Prewarm() => Ensure();
+
     private static bool Ensure()
     {
         if (_sparks != null) return true;

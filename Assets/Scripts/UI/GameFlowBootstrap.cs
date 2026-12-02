@@ -53,6 +53,11 @@ public static class GameFlowBootstrap
             Object.FindObjectOfType<RuntimePerformanceTuner>() == null)
             new GameObject("RuntimePerformanceTuner").AddComponent<RuntimePerformanceTuner>();
 
+        // 끊김 방지: 이펙트·소리·셰이더를 게임 시작 검은 화면 동안 미리 만들어 둠
+        if (Object.FindObjectOfType<MissionManager>() != null &&
+            Object.FindObjectOfType<GamePrewarm>() == null)
+            new GameObject("GamePrewarm").AddComponent<GamePrewarm>();
+
         // 전차장 해치: 휠로 큐폴라 밖 ↔ 안 (안에서는 관측창으로 보고 소리가 먹먹해짐)
         if (Object.FindObjectOfType<MissionManager>() != null &&
             Object.FindObjectOfType<CommanderHatch>() == null)

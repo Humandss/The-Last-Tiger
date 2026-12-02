@@ -724,7 +724,7 @@ public class MapSceneUI : MonoBehaviour
 
         var red = new Color(0.85f, 0.25f, 0.22f, 1f);
         RuntimeUIKit.AddText(cg.transform, "작전 실패", 72, red, new Vector2(0f, 30f), new Vector2(1400f, 100f), bold: true);
-        var hint = RuntimeUIKit.AddText(cg.transform, "[ Enter ]  타이틀로", 20, RuntimeUIKit.Dim, new Vector2(0f, -60f), new Vector2(600f, 40f));
+        var hint = RuntimeUIKit.AddText(cg.transform, "아무 키나 눌러 타이틀로", 20, RuntimeUIKit.Dim, new Vector2(0f, -60f), new Vector2(600f, 40f));
 
         float t = 0f;
         while (t < 1.5f) { t += Time.unscaledDeltaTime; cg.alpha = t / 1.5f; yield return null; }
@@ -748,7 +748,7 @@ public class MapSceneUI : MonoBehaviour
         {
             new Step { title = "최후의 방패", meta = "1944. 7. 12   ·   민스크 서쪽",
                 lat = 54.00f, lon = 26.60f, zoom = 1.9f, front = new Vector4(1f, 1f, 1f, 0f), frontDate = "7월 12일",
-                subs = new[] { "수고했다, 티거 300! 귀관의 분전 덕분에 방어선은 끝까지 무너지지 않았다.",
+                subs = new[] { "수고했다, 지휘관! 귀관의 분전 덕분에 방어선은 끝까지 무너지지 않았다.",
                                "그 덕에 제5기갑사단 주력과 제4군 잔존 병력이 무사히 후퇴할 시간을 벌 수 있었다." } },
             new Step { title = "재정비", meta = "1944. 7. 12 밤   ·   후방 집결지",
                 lat = 54.15f, lon = 26.20f, zoom = 1.7f, front = new Vector4(1.10f, 1.08f, 1.04f, 0f), frontDate = "7월 12일",
@@ -815,7 +815,7 @@ public class MapSceneUI : MonoBehaviour
         RuntimeUIKit.AddText(cg.transform, "다음 작전  ·  빌뉴스 방면", 34, Gold, new Vector2(0f, -95f), new Vector2(1400f, 56f), bold: true);
         RuntimeUIKit.AddText(cg.transform, "— 준비 중 —", 22, RuntimeUIKit.Dim, new Vector2(0f, -140f), new Vector2(1000f, 40f));
         RuntimeUIKit.AddText(cg.transform, "플레이해 주셔서 감사합니다", 26, RuntimeUIKit.Body, new Vector2(0f, -205f), new Vector2(1400f, 50f));
-        var hint = RuntimeUIKit.AddText(cg.transform, "[ Enter ]", 20, RuntimeUIKit.Dim, new Vector2(0f, -270f), new Vector2(600f, 40f));
+        var hint = RuntimeUIKit.AddText(cg.transform, "아무 키나 누르십시오", 20, RuntimeUIKit.Dim, new Vector2(0f, -270f), new Vector2(600f, 40f));
 
         float t = 0f;
         while (t < 1.5f) { t += Time.unscaledDeltaTime; cg.alpha = t / 1.5f; yield return null; }
@@ -1026,8 +1026,8 @@ public class MapSceneUI : MonoBehaviour
         _bannerStep.text  = epi ? $"{(_inDefeat ? "작전 실패" : "에필로그")}   {index + 1} / {count}" : $"작전 경과   {index + 1} / {count}";
         _bannerTitle.text = st.title;
         _bannerMeta.text  = st.meta;
-        _hint.text        = epi ? "Enter·클릭 다음   S 건너뛰기"
-                                : $"◉ {narrationSpeaker} 무전 수신 중     Enter·클릭 다음   S 건너뛰기";
+        _hint.text        = epi ? "아무 키 다음   ESC 건너뛰기"
+                                : $"◉ {narrationSpeaker} 무전 수신 중     아무 키 다음   ESC 건너뛰기";
         _infoPanel.SetActive(false);
         if (_typeRoutine != null) StopCoroutine(_typeRoutine);
     }
@@ -1134,9 +1134,9 @@ public class MapSceneUI : MonoBehaviour
 
         if (_storyMode)
         {
-            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter) ||
-                Input.GetKeyDown(KeyCode.Space) || Input.GetMouseButtonDown(0)) _stepNext = true;
-            if (Input.GetKeyDown(KeyCode.S) || Input.GetKeyDown(KeyCode.Escape)) _skipAll = true;
+            // 아무 키(마우스 포함) = 다음 대사로, ESC = 브리핑 전부 건너뛰기
+            if (Input.GetKeyDown(KeyCode.Escape)) _skipAll = true;
+            else if (Input.anyKeyDown) _stepNext = true;
             return;
         }
 

@@ -88,7 +88,7 @@ public class MissionOrderUI : MonoBehaviour
     {
         if (_confirmed) return;
         if (_rootCg == null || _rootCg.alpha < 0.5f) return;
-        if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.Space))
+        if (Input.anyKeyDown && !Input.GetKey(KeyCode.V))   // 아무 키 (V = 음성 지휘 버튼 제외)
             Confirm();
     }
 
@@ -102,6 +102,8 @@ public class MissionOrderUI : MonoBehaviour
     // ── 연출 시퀀스 ──────────────────────────────────────
     private IEnumerator ShowSequence()
     {
+        yield return null;
+        while (SceneFadeIn.Loading) yield return null;   // 로딩 화면(미리 만들기)이 걷힌 뒤 시작
         yield return new WaitForSecondsRealtime(showDelay);
 
         yield return FadeCg(_rootCg, 0f, 1f, overlayFadeIn);
@@ -276,7 +278,7 @@ public class MissionOrderUI : MonoBehaviour
         txtRect.offsetMax = Vector2.zero;
 
         var t                = txtGo.GetComponent<Text>();
-        t.text               = "[ Press Enter ]";
+        t.text               = "[ 아무 키나 누르십시오 ]";
         t.font               = _font;
         t.fontSize           = baseFontSize - 4;
         t.color              = headerDimColor;

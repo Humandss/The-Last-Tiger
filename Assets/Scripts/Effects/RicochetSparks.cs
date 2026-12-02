@@ -242,6 +242,9 @@ public static class RicochetSparks
         return ps;
     }
 
+    /// <summary>게임 시작 로딩 때 미리 만들어 둠 (GamePrewarm)</summary>
+    public static bool Prewarm() => _sparks != null || Build();
+
     private static bool Build()
     {
         var sh = Shader.Find("Universal Render Pipeline/Particles/Unlit");

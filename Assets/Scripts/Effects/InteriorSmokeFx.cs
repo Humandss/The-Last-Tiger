@@ -119,6 +119,9 @@ public class InteriorSmokeFx : MonoBehaviour
         return img;
     }
 
+    /// <summary>게임 시작 로딩 때 미리 만들어 둠 (GamePrewarm)</summary>
+    public void Prewarm() => Ensure();
+
     private bool Ensure()
     {
         if (_ps != null) return true;

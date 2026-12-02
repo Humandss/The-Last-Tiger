@@ -81,7 +81,7 @@ public class BossCutscene : MonoBehaviour
         var titleT = RuntimeUIKit.AddText(cg.transform, "", 56, new Color(0.89f, 0.76f, 0.35f), new Vector2(-430f, -300f), new Vector2(900f, 70f), TextAnchor.MiddleLeft, true);
         var subT   = RuntimeUIKit.AddText(cg.transform, "", 22, RuntimeUIKit.Body, new Vector2(-430f, -352f), new Vector2(900f, 34f), TextAnchor.MiddleLeft);
         foreach (var txt in new[] { titleT, subT }) { var o = txt.gameObject.AddComponent<Outline>(); o.effectColor = new Color(0, 0, 0, 0.85f); }
-        var skipT = RuntimeUIKit.AddText(cg.transform, "Space  건너뛰기", 16, new Color(1f, 1f, 1f, 0.45f), new Vector2(780f, -505f), new Vector2(300f, 30f), TextAnchor.MiddleRight);
+        var skipT = RuntimeUIKit.AddText(cg.transform, "아무 키  건너뛰기", 16, new Color(1f, 1f, 1f, 0.45f), new Vector2(780f, -505f), new Vector2(300f, 30f), TextAnchor.MiddleRight);
         var fader = Fader(cg.transform);
         // 컷씬 대사 자막: 아래 검은 띠 한가운데에 컷씬이 직접 그림 (다른 자막창에 기대지 않음)
         _line = RuntimeUIKit.AddText(cg.transform, "", 30, Color.white, new Vector2(0f, -472f), new Vector2(1500f, 60f), TextAnchor.MiddleCenter);
@@ -125,7 +125,7 @@ public class BossCutscene : MonoBehaviour
             if (PauseMenuUI.IsOpen) { yield return null; continue; }
             t += Time.unscaledDeltaTime;
             if (tank == null) break;
-            if (t > 1f && t < T4 - 0.5f && Input.GetKeyDown(KeyCode.Space)) t = T4 - 0.5f;   // 건너뛰기 → 암전
+            if (t > 1f && t < T4 - 0.5f && IntroCutscene.SkipKey()) t = T4 - 0.5f;   // 건너뛰기 → 암전
 
             Vector3 fwd = Flat(tank.forward), right = Vector3.Cross(Vector3.up, fwd);
 
