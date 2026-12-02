@@ -402,8 +402,7 @@ public class MapSceneUI : MonoBehaviour
         subGo.transform.SetParent(transform, false);
         _subs = subGo.AddComponent<CrewSubtitleOverlay>();
         _clickSrc = gameObject.AddComponent<AudioSource>();
-        _voiceSrc = gameObject.AddComponent<AudioSource>();
-        _voiceSrc.outputAudioMixerGroup = radioGroup;
+        _voiceSrc = RadioVoiceFx.CreateSource(transform, radioGroup);   // 브리핑 음성: 무전 믹서 그룹 + 무전 목소리 효과 (인게임과 동일)
 
         if (ambience != null)
         {

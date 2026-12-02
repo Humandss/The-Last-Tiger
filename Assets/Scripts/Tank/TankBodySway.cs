@@ -75,6 +75,8 @@ public class TankBodySway : MonoBehaviour
         const float RefMomentum = 10.2f * 773f;      // 88mm PzGr 39
         const float RefTons = 57f;                   // 티거
         float strength = shellMassKg * shellSpeed / RefMomentum * (RefTons / MassTons()) * fraction;
+        // 운동량이 아주 작으면(총알: 88mm의 0.1%) 차체는 흔들리지 않음. 예전엔 최소 0.12로 올려서 기관총 한 발도 크게 출렁였음
+        if (strength < 0.03f) return;
         Kick(-shellDir, Mathf.Clamp(strength, 0.12f, 1.4f));    // 차체는 포탄이 날아가던 방향으로 밀림
     }
 

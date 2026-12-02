@@ -57,6 +57,14 @@ public class ModuleManager : MonoBehaviour
 
     }
 
+    /// <summary>실행 중에 만든 부품을 등록 (MachineGunModules)</summary>
+    public void AddModule(ModuleDamageController m)
+    {
+        if (m == null || modules.Contains(m)) return;
+        modules.Add(m);
+        m.BindManager(this);
+    }
+
     [ContextMenu("CollectModules")]
     private void CollectModules()
     {

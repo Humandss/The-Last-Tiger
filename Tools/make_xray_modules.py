@@ -167,6 +167,25 @@ def charge_122():
     return m
 
 
+def machine_gun():
+    """기관총 (동축·차체 MG34 / DT): 총몸 + 송탄 덮개 + 손잡이 + 구멍 뚫린 방열통 총열. 길이 방향 z(앞 = +z)
+    실제 비율 길이 1.0 · 폭 0.13 · 높이 0.16 (뷰어가 부품 상자에 맞춤)"""
+    m = Mesh()
+    S, I = "Map_Steel", "Map_Iron"
+    m.box(I, (0, 0.0, -0.22), (0.07, 0.1, 0.42))                                     # 총몸
+    m.box(S, (0, 0.06, -0.18), (0.075, 0.03, 0.2))                                   # 송탄 덮개
+    m.box(I, (-0.05, 0.035, -0.18), (0.04, 0.025, 0.05))                             # 송탄판
+    m.box(I, (0, -0.07, -0.33), (0.03, 0.09, 0.035), rx=-15)                         # 손잡이
+    m.cylinder(I, (0, 0.0, -0.44), 0.03, 0.03, n=10, rx=90)                          # 뒤 마개
+    m.cylinder(S, (0, 0.0, -0.01), 0.028, 0.48, n=10, rx=90)                         # 방열통 (총열 덮개)
+    for k in range(6):
+        m.cylinder(I, (0, 0.0, 0.03 + k * 0.075), 0.031, 0.012, n=10, rx=90)         # 방열 구멍 띠
+    m.cylinder(I, (0, 0.0, 0.47), 0.014, 0.05, n=8, rx=90)                           # 총구
+    normalize(m)
+    m.write("MachineGun")
+    return m
+
+
 def ammo_frame():
     """탄약 선반 틀만 (모서리 12개 + 받침 가로대). 정규화 상자에 맞춤 — 포탄은 뷰어가 실제 크기로 채움"""
     m = Mesh()
@@ -313,9 +332,75 @@ def track():
     return m
 
 
+def _track_loop(m, L, H, n, sag=0.0):
+    """궤도판 고리: 위·아래 직선(위는 sag만큼 처짐) + 앞뒤 감기는 부분"""
+    I, S = "Map_Iron", "Map_Steel"
+    for k in range(n):
+        z = -L / 2 + (k + 0.5) * L / n
+        u = (z / (L / 2))
+        ytop = H / 2 - sag * (1 - abs(math.cos(u * math.pi * 2.5))) * (1 - u * u)
+        m.box(I, (0, ytop, z), (0.6, 0.05, L / n * 0.82))
+        m.box(I, (0, -H / 2, z), (0.6, 0.05, L / n * 0.82))
+        m.box(S, (0, -H / 2 - 0.03, z), (0.5, 0.02, 0.03))                              # 바닥 쪽 돌기
+    for sz in (-1, 1):
+        for k in range(7):
+            a = math.pi / 2 - k * math.pi / 6
+            y, zz = math.sin(a) * H / 2, sz * (L / 2 + math.cos(a) * H / 2 * 0.55)
+            m.box(I, (0, y, zz), (0.6, 0.05, 0.16), rx=-sz * math.degrees(math.pi / 2 - a))
+
+
+def _sprocket(m, z, R, teeth):
+    S, I = "Map_Steel", "Map_Iron"
+    m.cylinder(S, (0.0, 0.0, z), R, 0.5, n=12, rz=90)
+    for k in range(teeth):
+        a = k * 360 / teeth
+        m.box(I, add((0, 0, z), rot((0, R + 0.03, 0), a, 0, 0)), (0.12, 0.08, 0.06), rx=a)
+
+
+def track_t34():
+    """T-34 (76·85) 궤도 한쪽: 크리스티식 큰 보기륜 5개 (한 줄, 겹치지 않음), 위 궤도는 보기륜 위에 얹혀 처짐(상부 롤러 없음),
+    기동륜은 뒤, 유동륜은 앞. 길이 방향 z (+z = 앞)"""
+    m = Mesh()
+    S, I = "Map_Steel", "Map_Iron"
+    L, H = 4.6, 1.05
+    _track_loop(m, L, H, 34, sag=0.06)
+    _sprocket(m, -L / 2 + 0.05, 0.42, 6)                                                # 기동륜 (뒤, T-34는 롤러식이라 톱니 대신 굵은 롤러)
+    m.cylinder(S, (0.0, 0.02, L / 2 - 0.05), 0.4, 0.5, n=12, rz=90)                  # 유동륜 (앞)
+    for k in range(5):
+        z = -L / 2 + 0.85 + k * (L - 1.6) / 4
+        for sx in (-0.15, 0.15):                                                         # 큰 보기륜: 바퀴 두 장 사이로 궤도 가이드 이빨이 지나감
+            m.cylinder(S, (sx, -H / 2 + 0.47, z), 0.46, 0.13, n=16, rz=90)
+            m.cylinder(I, (sx * 1.25, -H / 2 + 0.47, z), 0.26, 0.04, n=10, rz=90)        # 바퀴 바깥 원판 (구멍 뚫린 바큇살 자리)
+        m.cylinder(I, (0.0, -H / 2 + 0.47, z), 0.09, 0.46, n=8, rz=90)                  # 허브 축
+    normalize(m)
+    m.write("Track_T34")
+    return m
+
+
+def track_is2():
+    """IS-2 궤도 한쪽: 작은 보기륜 6개 (한 줄), 상부 롤러 3개, 기동륜은 뒤, 유동륜은 앞. 길이 방향 z (+z = 앞)"""
+    m = Mesh()
+    S, I = "Map_Steel", "Map_Iron"
+    L, H = 4.6, 1.0
+    _track_loop(m, L, H, 36)
+    _sprocket(m, -L / 2 + 0.05, 0.4, 14)                                                # 기동륜 (뒤)
+    m.cylinder(S, (0.0, 0.02, L / 2 - 0.05), 0.36, 0.5, n=12, rz=90)                 # 유동륜 (앞)
+    for k in range(6):
+        z = -L / 2 + 0.75 + k * (L - 1.5) / 5
+        for sx in (-0.15, 0.15):                                                         # 작은 보기륜 (두 장)
+            m.cylinder(S, (sx, -H / 2 + 0.33, z), 0.3, 0.13, n=14, rz=90)
+        m.cylinder(I, (0.0, -H / 2 + 0.33, z), 0.08, 0.46, n=8, rz=90)                  # 허브 축
+    for k in range(3):
+        z = -L / 2 + 1.0 + k * (L - 2.0) / 2
+        m.cylinder(S, (0.0, H / 2 - 0.12, z), 0.1, 0.36, n=10, rz=90)                  # 상부 롤러
+    normalize(m)
+    m.write("Track_IS2")
+    return m
+
+
 if __name__ == "__main__":
     os.makedirs(V.OUT, exist_ok=True)
-    made = [(crew, 30), (ammo_rack, 35), (round_, 40), (ammo_frame, 35), (engine, 35), (fuel_tank, 35), (transmission, 30), (breech, 40), (barrel, 40), (track, 70), (turret_ring, 30), (projectile_122, 40), (charge_122, 40)]
+    made = [(crew, 30), (ammo_rack, 35), (round_, 40), (ammo_frame, 35), (engine, 35), (fuel_tank, 35), (transmission, 30), (breech, 40), (barrel, 40), (track, 70), (track_t34, 70), (track_is2, 70), (turret_ring, 30), (projectile_122, 40), (charge_122, 40), (machine_gun, 35)]
     from PIL import Image
     tiles = []
     for fn, yaw in made:

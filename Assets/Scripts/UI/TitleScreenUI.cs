@@ -779,9 +779,7 @@ public class TitleScreenUI : MonoBehaviour
     {
         var normal = gameObject.AddComponent<AudioSource>();   // 클릭음: 효과 없이 (인게임 normalSource와 동일)
         normal.spatialBlend = 0f;
-        var radio = gameObject.AddComponent<AudioSource>();    // 음성: 무전 믹서 그룹 (인게임 radioSource와 동일)
-        radio.spatialBlend = 0f;
-        radio.outputAudioMixerGroup = radioGroup;
+        var radio = RadioVoiceFx.CreateSource(transform, radioGroup);   // 음성: 무전 믹서 그룹 + 무전 목소리 효과 (인게임 radioSource와 동일)
 
         if (onClip != null)
         {

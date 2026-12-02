@@ -162,7 +162,7 @@ public class XRayHitCam : MonoBehaviour
         {
             outcome = outcome, ricochetDeg = ricDeg,
             shellId = shellId, mgr = mgr, tank = mgr.transform,
-            tankName = mgr.name.Replace("(Clone)", "").Trim(), ammoName = ammo, zone = zone,
+            tankName = TankNames.Display(mgr.transform), ammoName = ammo, zone = zone,
             angle = angle, baseMm = baseMm, effMm = effMm, penMm = penMm, t0 = Time.time,
         };
         Transform tank = r.tank;
@@ -422,6 +422,7 @@ public class XRayHitCam : MonoBehaviour
         GameObject breechModel = null, barrelModel = null;
         // 탭 화면과 같은 처리: 궤도 모형을 실제 궤도 폭에 맞추고, 동력 계통(구동축·가로축)을 이어 줌
         var trackSpans = r.tank != null ? TankXRayViewer.TrackSpans(r.tank, r.tank.worldToLocalMatrix) : null;
+        var trackBoxes = r.tank != null ? TankXRayViewer.TrackBoxes(r.tank, r.tank.worldToLocalMatrix) : null;
         Transform engineSlot = null, transSlot = null;
         for (int i = 0; i < r.mods.Count; i++)
         {
@@ -434,7 +435,7 @@ public class XRayHitCam : MonoBehaviour
             go.transform.SetParent(_stage, false);
             Place(go.transform, sh.m);
             string modelName = i < r.models.Count ? r.models[i] : null;
-            if (modelName == "Track") TankXRayViewer.FitTrackSlot(go.transform, trackSpans);
+            if (modelName != null && modelName.StartsWith("Track")) TankXRayViewer.FitTrackSlot(go.transform, trackSpans, trackBoxes);
             if (modelName == "Engine") engineSlot = go.transform;
             if (modelName == "Transmission") transSlot = go.transform;
             Color c = StateColor(r.initState[i]);
@@ -607,6 +608,7 @@ public class XRayHitCam : MonoBehaviour
 
         float time = 0f, fade = 0f;
         int evi = 0;
+        var lineOf = new System.Collections.Generic.Dictionary<int, Text>();
         bool infoShown = false, resultShown = false;
         while (time < end + 0.4f)
         {
@@ -670,9 +672,11 @@ public class XRayHitCam : MonoBehaviour
                 var e = r.events[evi];
                 var v = e.idx < modVis.Count ? modVis[e.idx] : null;
                 if (v != null) { v.from = Color.white; v.to = StateColor(e.to); v.t0 = time; }
-                if (e.to != ModuleState.Healthy && nextLine < _eventLines.Count)
+                if (e.to != ModuleState.Healthy && (lineOf.ContainsKey(e.idx) || nextLine < _eventLines.Count))
                 {
-                    var line = _eventLines[nextLine++];
+                    // 같은 부품·승무원이 한 발에 부상 → 사망(손상 → 파괴)으로 이어지면 줄을 하나 더 쓰지 않고 그 줄을 고침
+                    // (예전엔 "포수 — 부상", "포수 — 사망"이 같이 떠서 헷갈렸음)
+                    if (!lineOf.TryGetValue(e.idx, out var line)) { line = _eventLines[nextLine++]; lineOf[e.idx] = line; }
                     line.text = $"{ModuleKo(r.mods[e.idx])}  —  {StateWord(r.mods[e.idx], e.to)}";
                     line.color = e.to == ModuleState.Destroyed ? new Color(1f, 0.45f, 0.40f) : new Color(1f, 0.85f, 0.35f);
                 }
@@ -756,13 +760,14 @@ public class XRayHitCam : MonoBehaviour
             case ModuleType.Track:         return "궤도";
             case ModuleType.Gun:           return "주포";
             case ModuleType.Breech:        return "포 폐쇄기";
-            case ModuleType.Loader:        return "탄약수";
+            case ModuleType.Loader:        return "장전수";
             case ModuleType.Gunner:        return "포수";
             case ModuleType.Driver:        return "조종수";
             case ModuleType.Commander:     return "전차장";
             case ModuleType.MachineGunner: return "무전수";   // 전방 기관총 사수 겸임
             case ModuleType.Ammo:          return "탄약고";
             case ModuleType.FuelTank:      return "연료탱크";
+            case ModuleType.MachineGun:    return n.Contains("Coax") ? "동축 기관총" : n.Contains("Hull") ? "차체 기관총" : n.Contains("Rear") ? "후방 기관총" : "기관총";
         }
         return n;
     }

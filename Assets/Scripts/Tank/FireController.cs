@@ -129,6 +129,8 @@ public abstract class FireController : MonoBehaviour
         SpawnMuzzleFlash();
         SpawnFireDust();
         SpawnHeatHaze();
+        // 포구 폭풍 (제퇴기 좌우 불꽃·포연·땅 먼지·섬광 조명), 구경에 맞춰
+        MuzzleBlastFx.Play(muzzleFxSocket ? muzzleFxSocket : muzzle, shotDir, projectile.Shell != null ? projectile.Shell.caliber : 88f);
 
         // 차체/포신 반동
         if (tankRecoil != null) tankRecoil.Fire(shotDir);

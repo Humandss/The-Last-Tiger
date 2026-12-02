@@ -21,6 +21,14 @@ public class TigerInteriorView : MonoBehaviour
     public const int Layer = 30;
     public static TigerInteriorView Instance { get; private set; }
     public static bool Active => Instance != null && Instance._shown;
+    /// <summary>포탑(실내 기준) — 실내 연기 등이 씀</summary>
+    public Transform Turret => _turret;
+    /// <summary>실내 공간 (포탑 좌표): 바구니 바닥 ~ 천장, 포탑 벽 안쪽</summary>
+    public void InteriorVolume(out Vector3 min, out Vector3 max)
+    {
+        min = new Vector3(-_rx * 0.85f, _floorY + 0.1f, -_rzB * 0.8f);
+        max = new Vector3(_rx * 0.85f, _roofIn - 0.05f, _rzF * 0.75f);
+    }
 
     private const float TexTile = 0.7f;   // 텍스처 한 장이 덮는 크기(m)
 
@@ -218,6 +226,7 @@ public class TigerInteriorView : MonoBehaviour
     public static TigerInteriorView Build(Transform turret, Transform gunPitch, Transform hull, Vector3 eyeOutside, Vector3 rim, float cupolaR, Camera main)
     {
         if (turret == null || main == null) return null;
+        if (Instance != null) Debug.LogWarning("[TigerInterior] 포탑 내부를 다시 만듦 (이전 것이 남아 있음)\n" + System.Environment.StackTrace);
         var go = new GameObject("TigerInteriorView");
         var v = go.AddComponent<TigerInteriorView>();
         Instance = v;
@@ -233,6 +242,8 @@ public class TigerInteriorView : MonoBehaviour
     private void OnDestroy()
     {
         if (Instance == this) Instance = null;
+        if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().isLoaded && !_quitting)
+            Debug.Log("[TigerInterior] 포탑 내부가 지워짐 (관측창 자국은 기록해 두었다가 다시 만들 때 복원)");
         if (_cam != null && _main != null)
         {
             var md = _main.GetUniversalAdditionalCameraData();
@@ -243,6 +254,7 @@ public class TigerInteriorView : MonoBehaviour
         if (_hullRoot != null) Destroy(_hullRoot.gameObject);
         foreach (var m in _mats) if (m != null) Destroy(m);
         foreach (var m in _meshes) if (m != null) Destroy(m);
+        if (_glassTex != null) foreach (var t in _glassTex) if (t != null) Destroy(t);
     }
 
     // ── 발사 충격: 88mm를 쏘는 순간 포탑 전체가 "쿵" 하고 뒤로 밀렸다 떨리며 돌아옴 ─────
@@ -280,6 +292,9 @@ public class TigerInteriorView : MonoBehaviour
             _gunRoot.localPosition = _gunRoot.parent != null ? _gunRoot.parent.InverseTransformVector(worldOff) : worldOff;
         }
     }
+
+    private static bool _quitting;
+    private void OnApplicationQuit() => _quitting = true;
 
     private void LateUpdate()
     {
@@ -367,6 +382,26 @@ public class TigerInteriorView : MonoBehaviour
     {
         public readonly List<Vector3> v = new List<Vector3>();
         public readonly Dictionary<Material, List<int>> sub = new Dictionary<Material, List<int>>();
+
+        // ── 전차장 몸 자리 비워 두기: 큐폴라 아래 기둥 모양 공간을 지나가는 막대·관·긴 통은 만들지 않음 (1인칭 몸·시야를 가로지르지 않게)
+        public bool ko;
+        public string koName;
+        public Vector3 koOffset;          // 이 묶음 좌표 → 포탑 좌표 (포와 함께 도는 묶음은 포 축 위치)
+        public Vector2 koXZ;              // 큐폴라 가운데 (포탑 좌표)
+        public float koR, koY0, koY1;
+        public bool Blocks(Vector3 a, Vector3 b, int line)
+        {
+            if (!ko) return false;
+            for (int i = 0; i <= 16; i++)
+            {
+                Vector3 q = Vector3.Lerp(a, b, i / 16f) + koOffset;
+                if (q.y < koY0 || q.y > koY1) continue;
+                if (new Vector2(q.x - koXZ.x, q.z - koXZ.y).sqrMagnitude > koR * koR) continue;
+                Debug.Log($"[TigerInterior] 전차장 자리를 가로질러 빼 둔 부품: {koName} (TigerInteriorView.cs {line}번째 줄)");
+                return true;
+            }
+            return false;
+        }
         public void Tri(Material m, Vector3 a, Vector3 b, Vector3 c)
         {
             if (!sub.TryGetValue(m, out var l)) sub[m] = l = new List<int>();
@@ -386,14 +421,16 @@ public class TigerInteriorView : MonoBehaviour
         }
         public void Box(Material m, Vector3 c, Vector3 size) => Box(m, c, size, Quaternion.identity);
         /// <summary>두 점 사이의 각진 막대</summary>
-        public void Bar(Material m, Vector3 a, Vector3 b, float w)
+        public void Bar(Material m, Vector3 a, Vector3 b, float w, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
         {
             Vector3 d = b - a; if (d.sqrMagnitude < 1e-6f) return;
+            if (Blocks(a, b, line)) return;
             Box(m, (a + b) * 0.5f, new Vector3(w, w, d.magnitude), Quaternion.LookRotation(d, Mathf.Abs(d.normalized.y) > 0.9f ? Vector3.forward : Vector3.up));
         }
-        public void Cyl(Material m, Vector3 c, Vector3 axis, float r, float len, int seg = 14, float r2 = -1f, bool caps = true)
+        public void Cyl(Material m, Vector3 c, Vector3 axis, float r, float len, int seg = 14, float r2 = -1f, bool caps = true, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
         {
             axis.Normalize();
+            if (len > 0.25f && Blocks(c - axis * len * 0.5f, c + axis * len * 0.5f, line)) return;
             Vector3 u = Vector3.Cross(axis, Mathf.Abs(axis.y) < 0.9f ? Vector3.up : Vector3.right).normalized, w = Vector3.Cross(axis, u);
             Vector3 a0 = c - axis * len * 0.5f, a1 = c + axis * len * 0.5f;
             if (r2 < 0f) r2 = r;
@@ -406,9 +443,10 @@ public class TigerInteriorView : MonoBehaviour
             }
         }
         /// <summary>점들을 지나는 관 (케이블·배관·손잡이 고리)</summary>
-        public void Tube(Material m, IList<Vector3> pts, float r, int seg = 6, bool closed = false)
+        public void Tube(Material m, IList<Vector3> pts, float r, int seg = 6, bool closed = false, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
         {
             int n = pts.Count; if (n < 2) return;
+            for (int i = 0; i + 1 < n; i++) if (Blocks(pts[i], pts[i + 1], line)) return;
             var rings = new Vector3[n, seg];
             Vector3 prevU = Vector3.zero;
             for (int i = 0; i < n; i++)
@@ -586,6 +624,173 @@ public class TigerInteriorView : MonoBehaviour
         bh.Cyl(black, ext + Vector3.up * 0.28f, Vector3.up, 0.025f, 0.06f, 8);
     }
 
+    // ── 관측창 방탄유리 (큐폴라 7개) ─────────────────────────
+    // 실제 큐폴라 관측창은 두꺼운 방탄유리 블록. 평소엔 살짝 초록빛만 돌고 거의 투명.
+    // 적 기관총 총알이 맞으면(BallisticManager → ReportBulletHit) 그 자리에 총알이 박힌 자국(가운데 납 덩이 + 서리 낀 고리 + 사방으로 뻗은 금)이 생기고,
+    // 여러 발 맞을수록 유리 전체가 뿌옇게 흐려져 그 창으로는 잘 안 보이게 됨 (실제로 적이 관측창을 기관총으로 노려 전차장 눈을 가렸음)
+    private struct Slit { public Vector3 c; public Quaternion r; public float w, h; }
+    private readonly List<Slit> _slits = new List<Slit>();
+    private float _cr;
+    private Texture2D[] _glassTex;
+    private int[] _glassHits;
+    private const int GlassW = 192, GlassH = 64;
+    // 관측창에 맞은 자리 기록 (씬 하나 동안 유지). 어떤 이유로든 포탑 내부가 다시 만들어져도 금 간 자리를 그대로 다시 그림
+    private struct CrackRec { public int k; public float u, v; }
+    private static readonly List<CrackRec> _crackLog = new List<CrackRec>();
+    private static int _crackScene = -1;
+    private bool _replaying;
+    private const float SlitHalfDeg = 16.5f;
+
+    private void BuildVisionGlass()
+    {
+        var sh = Shader.Find("Universal Render Pipeline/Unlit");
+        if (sh == null || _root == null || _slits.Count == 0) return;
+        _glassTex = new Texture2D[_slits.Count];
+        _glassHits = new int[_slits.Count];
+        var clear = new Color(0.5f, 0.62f, 0.55f, 0.06f);   // 방탄유리의 옅은 초록빛
+        var px = new Color[GlassW * GlassH];
+        for (int i = 0; i < px.Length; i++) px[i] = clear;
+        int scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().handle;
+        if (scene != _crackScene) { _crackScene = scene; _crackLog.Clear(); }   // 새 판(씬을 다시 불러옴)이면 깨끗한 유리
+        for (int k = 0; k < _slits.Count; k++)
+        {
+            var tex = new Texture2D(GlassW, GlassH, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "VisionGlass" + k };
+            tex.SetPixels(px); tex.Apply();
+            _glassTex[k] = tex;
+            var m = new Material(sh) { name = "VisionGlass" };
+            m.SetTexture("_BaseMap", tex);
+            m.SetColor("_BaseColor", Color.white);
+            m.SetFloat("_Surface", 1f);
+            m.SetFloat("_Blend", 0f);
+            m.SetOverrideTag("RenderType", "Transparent");
+            m.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            m.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            m.SetInt("_ZWrite", 0);
+            m.SetInt("_Cull", 0);
+            m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            _mats.Add(m);
+            var q = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            Destroy(q.GetComponent<Collider>());
+            q.name = "VisionGlass" + k;
+            q.layer = Layer;
+            q.transform.SetParent(_root, false);
+            q.transform.localPosition = _slits[k].c;
+            q.transform.localRotation = _slits[k].r;            // 앞면(-z)이 안쪽(눈)을 봄
+            q.transform.localScale = new Vector3(_slits[k].w, _slits[k].h, 1f);
+            var mr = q.GetComponent<MeshRenderer>();
+            mr.sharedMaterial = m;
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+        }
+        if (_crackLog.Count > 0)
+        {
+            _replaying = true;
+            foreach (var c in _crackLog) if (c.k < _slits.Count) Crack(c.k, c.u, c.v);
+            _replaying = false;
+            Debug.Log($"[TigerInterior] 포탑 내부를 다시 만들어 관측창 총알 자국 {_crackLog.Count}개를 다시 그림");
+        }
+    }
+
+    /// <summary>총알이 맞은 곳이 큐폴라 관측창이면 유리에 금을 내고 true (유리가 막음). 아니면 false</summary>
+    public static bool ReportBulletHit(Vector3 worldPoint, Vector3 dir)
+    {
+        var v = Instance;
+        if (v == null || v._root == null || v._glassTex == null) return false;
+        Vector3 p = v._root.InverseTransformPoint(worldPoint);
+        float dx = p.x - v._cupXZ.x, dz = p.z - v._cupXZ.y;
+        float hd = Mathf.Sqrt(dx * dx + dz * dz);
+        float dy = p.y - v._eyeInY;
+        if (hd > v._cr + 0.4f || Mathf.Abs(dy) > 0.09f) return false;
+        Vector3 ld = v._root.InverseTransformDirection(dir);
+        if (hd > 1e-3f && (ld.x * -dx + ld.z * -dz) / hd < 0.15f) return false;   // 큐폴라 바깥에서 안쪽으로 날아온 총알만
+        float az = Mathf.Atan2(dx, dz) * Mathf.Rad2Deg;
+        for (int k = 0; k < v._slits.Count; k++)
+        {
+            float d = Mathf.DeltaAngle(k * 360f / v._slits.Count, az);
+            if (Mathf.Abs(d) >= SlitHalfDeg) continue;
+            float u = 1f - (0.5f + d / (2f * SlitHalfDeg));          // 안에서 보므로 좌우 반대
+            float vv = Mathf.Clamp(0.5f + dy / 0.14f, 0.15f, 0.85f);
+            v.Crack(k, u, vv);
+            return true;
+        }
+        return false;
+    }
+
+    private void Crack(int k, float u, float v)
+    {
+        var tex = _glassTex[k];
+        if (tex == null) return;
+        if (!_replaying) _crackLog.Add(new CrackRec { k = k, u = u, v = v });
+        _glassHits[k]++;
+        var px = tex.GetPixels();
+        var rng = new System.Random(k * 7919 + _glassHits[k] * 104729);
+        float R() => (float)rng.NextDouble();
+        void Blend(int x, int y, Color c, float a)
+        {
+            if (x < 0 || y < 0 || x >= GlassW || y >= GlassH || a <= 0f) return;
+            int i = y * GlassW + x;
+            Color o = px[i];
+            float na = o.a + (1f - o.a) * a;
+            px[i] = new Color(Mathf.Lerp(o.r, c.r, a), Mathf.Lerp(o.g, c.g, a), Mathf.Lerp(o.b, c.b, a), na);
+        }
+        // 맞을수록 유리 전체가 뿌옇게 (최대 약 55%)
+        float haze = Mathf.Min(0.12f * _glassHits[k], 0.55f);
+        for (int i = 0; i < px.Length; i++)
+            if (px[i].a < haze) px[i] = new Color(Mathf.Lerp(px[i].r, 0.78f, 0.3f), Mathf.Lerp(px[i].g, 0.8f, 0.3f), Mathf.Lerp(px[i].b, 0.78f, 0.3f), haze);
+        int cx = Mathf.RoundToInt(u * (GlassW - 1)), cy = Mathf.RoundToInt(v * (GlassH - 1));
+        Color white = new Color(0.92f, 0.94f, 0.92f), lead = new Color(0.38f, 0.38f, 0.4f);
+        // 서리 낀 고리 (깨진 유리 가루가 하얗게)
+        for (int y = -14; y <= 14; y++)
+            for (int x = -14; x <= 14; x++)
+            {
+                float d = Mathf.Sqrt(x * x + y * y);
+                if (d > 13f) continue;
+                Blend(cx + x, cy + y, white, Mathf.Clamp01(1f - d / 13f) * 0.75f * (0.7f + 0.3f * R()));
+            }
+        // 사방으로 뻗은 금 (곧게 가다 꺾이고, 가끔 갈라짐)
+        int n = 10 + rng.Next(6);
+        float[] angs = new float[n];
+        for (int i = 0; i < n; i++)
+        {
+            float a = (i + R() * 0.6f) / n * Mathf.PI * 2f;
+            angs[i] = a;
+            float len = 18f + R() * 55f;
+            float x = cx, y = cy;
+            for (float t = 0f; t < len; t += 0.7f)
+            {
+                if (t > len * 0.45f && R() < 0.02f) a += (R() - 0.5f) * 0.6f;   // 꺾임
+                x += Mathf.Cos(a) * 0.7f; y += Mathf.Sin(a) * 0.7f;
+                float fade = 1f - t / len * 0.6f;
+                Blend(Mathf.RoundToInt(x), Mathf.RoundToInt(y), white, 0.8f * fade);
+                if (R() < 0.012f)                                                  // 곁가지
+                {
+                    float b = a + (R() < 0.5f ? 0.7f : -0.7f), bx = x, by = y, bl = 6f + R() * 14f;
+                    for (float s2 = 0f; s2 < bl; s2 += 0.7f) { bx += Mathf.Cos(b) * 0.7f; by += Mathf.Sin(b) * 0.7f; Blend(Mathf.RoundToInt(bx), Mathf.RoundToInt(by), white, 0.55f * (1f - s2 / bl)); }
+                }
+            }
+        }
+        // 동심원 금 (일부만)
+        foreach (float rr in new[] { 16f + R() * 4f, 28f + R() * 8f })
+            for (int i = 0; i < n; i++)
+            {
+                if (R() < 0.45f) continue;
+                float a0 = angs[i], a1 = angs[(i + 1) % n] + (i == n - 1 ? Mathf.PI * 2f : 0f);
+                for (float a = a0; a < a1; a += 0.6f / rr)
+                    Blend(cx + Mathf.RoundToInt(Mathf.Cos(a) * rr), cy + Mathf.RoundToInt(Mathf.Sin(a) * rr), white, 0.55f);
+            }
+        // 가운데 박힌 총알 (납 덩이)
+        for (int y = -5; y <= 5; y++)
+            for (int x = -5; x <= 5; x++)
+            {
+                float d = Mathf.Sqrt(x * x + y * y);
+                if (d <= 4.5f) Blend(cx + x, cy + y, lead, 0.95f * Mathf.Clamp01((4.5f - d) / 1.5f + 0.4f));
+            }
+        tex.SetPixels(px);
+        tex.Apply();
+        if (!_replaying) Debug.Log($"[TigerInterior] 관측창 {k + 1}번에 총알 ({_glassHits[k]}발째)");
+    }
+
     private void BuildAll(Transform turret, Transform gunPitch, Transform hull, Vector3 eyeOutside, Vector3 rimW, float cupR)
     {
         Material paint = Mat("int_paint", Color.white, 0.25f);
@@ -669,6 +874,8 @@ public class TigerInteriorView : MonoBehaviour
         // 포탑 링: 원형 (차체 천장에 뚫린 구멍). 포탑이 어느 쪽을 보든 맞음
         float R = Mathf.Clamp(Mathf.Min(rx, rzB, rzF * 0.92f) * 0.97f, 0.6f, 0.95f);
         var b0 = new MB();   // 포탑과 함께 도는 것
+        // 전차장 몸 자리: 큐폴라 가운데 반지름 0.26m, 자리 방석 위 ~ 눈높이
+        b0.ko = true; b0.koName = "포탑"; b0.koXZ = cup; b0.koR = 0.26f; b0.koY0 = eyeIn - 0.85f; b0.koY1 = eyeIn + 0.03f;
         var bh = new MB();   // 차체에 고정된 것 (포탑 축 위치, 차체 방향 기준 좌표)
         const int WS = 72;
 
@@ -771,6 +978,7 @@ public class TigerInteriorView : MonoBehaviour
             b0.Tri(dark, c0 + Vector3.up * ringTop, c0 + d1 + Vector3.up * ringTop, c0 + d0 + Vector3.up * ringTop);
             b0.Quad(dark, c0 + d0 * 1.12f + Vector3.up * (roofIn - 0.03f), c0 + d1 * 1.12f + Vector3.up * (roofIn - 0.03f), c0 + d1 + Vector3.up * (roofIn - 0.03f), c0 + d0 + Vector3.up * (roofIn - 0.03f));
         }
+        _cr = cr; _slits.Clear();
         for (int k = 0; k < 7; k++)
         {
             float az = k * 360f / 7f;
@@ -778,15 +986,19 @@ public class TigerInteriorView : MonoBehaviour
             Vector3 dir = r * Vector3.forward;
             Vector3 c = new Vector3(cup.x, eyeIn, cup.y) + dir * (cr - 0.035f);
             float w = 2f * cr * Mathf.Tan(winHalfDeg * Mathf.Deg2Rad);
+            _slits.Add(new Slit { c = c - dir * 0.01f, r = r, w = w, h = winHalfH * 2f });
             b0.Box(dark, c + Vector3.up * (winHalfH + 0.025f), new Vector3(w + 0.05f, 0.05f, 0.08f), r);
             b0.Box(dark, c - Vector3.up * (winHalfH + 0.035f) - dir * 0.01f, new Vector3(w + 0.05f, 0.07f, 0.1f), r * Quaternion.Euler(-12f, 0f, 0f));
             b0.Box(dark, c + r * Vector3.right * (w * 0.5f + 0.015f), new Vector3(0.03f, winHalfH * 2f + 0.1f, 0.08f), r);
             b0.Box(dark, c - r * Vector3.right * (w * 0.5f + 0.015f), new Vector3(0.03f, winHalfH * 2f + 0.1f, 0.08f), r);
             b0.Cyl(steel, c - Vector3.up * (winHalfH + 0.075f) - dir * 0.03f, dir, 0.008f, 0.03f, 6);
         }
-        b0.Bar(black, new Vector3(cup.x - 0.12f, ringTop - 0.03f, cup.y), new Vector3(cup.x + 0.12f, ringTop - 0.03f, cup.y + 0.04f), 0.025f);
-        b0.Cyl(steel, new Vector3(cup.x - cr * 0.55f, ringTop - 0.06f, cup.y - cr * 0.4f), new Vector3(1f, 0f, 0.6f), 0.025f, 0.2f, 10);
-        b0.Tube(black, new List<Vector3> { new Vector3(cup.x + 0.08f, ringTop - 0.03f, cup.y - 0.05f), new Vector3(cup.x + 0.1f, ringTop - 0.07f, cup.y - 0.05f), new Vector3(cup.x + 0.16f, ringTop - 0.07f, cup.y - 0.05f), new Vector3(cup.x + 0.18f, ringTop - 0.03f, cup.y - 0.05f) }, 0.008f);
+        // 뚜껑 안쪽 손잡이·스프링 실린더·잠금 고리: 예전엔 큐폴라 한가운데 눈높이 바로 위를 가로질러 1인칭 머리·몸을 뚫고 지나갔음
+        // → 뚜껑 가장자리(뒤쪽 테두리)로 옮기고 뚜껑 면에 바짝 붙임
+        float lidY = ringTop - 0.012f, edgeZ = cup.y - cr * 0.78f;
+        b0.Bar(black, new Vector3(cup.x - 0.09f, lidY, edgeZ), new Vector3(cup.x + 0.09f, lidY, edgeZ + 0.01f), 0.014f);
+        b0.Cyl(steel, new Vector3(cup.x - cr * 0.7f, lidY - 0.01f, cup.y + cr * 0.45f), new Vector3(-0.55f, 0f, 0.85f), 0.018f, 0.14f, 10);
+        b0.Tube(black, new List<Vector3> { new Vector3(cup.x + cr * 0.55f, lidY, edgeZ + 0.06f), new Vector3(cup.x + cr * 0.6f, lidY - 0.02f, edgeZ + 0.05f), new Vector3(cup.x + cr * 0.72f, lidY - 0.02f, edgeZ + 0.12f), new Vector3(cup.x + cr * 0.76f, lidY, edgeZ + 0.16f) }, 0.007f);
 
         // ── 포수 자리 (포 왼쪽): 앉은 눈높이(엉덩이 위 약 0.78m)가 조준경 접안부에 오게
         float gx = T.x - 0.5f, gz = T.z - 0.46f - B - 0.3f;   // 조준경 접안부 바로 뒤
@@ -876,6 +1088,23 @@ public class TigerInteriorView : MonoBehaviour
             b0.Box(canvas, OnWall(-45f, roofIn - 0.5f, 0.06f), new Vector3(0.1f, 0.24f, 0.18f), Facing(-45f));
             b0.Box(canvas, OnWall(-36f, roofIn - 0.5f, 0.06f), new Vector3(0.1f, 0.24f, 0.18f), Facing(-36f));
         }
+        {   // MG34 탄띠 자루 걸이 (오른쪽 벽 아래, 난간 밑) + 예비 총열 통 2개
+            for (int i = 0; i < 4; i++)
+            {
+                float deg = 72f + i * 10f;
+                Vector3 p = OnWall(deg, ringY + 0.28f, 0.07f);
+                b0.Box(canvas, p, new Vector3(0.11f, 0.16f, 0.1f), Facing(deg));
+                b0.Box(dark, p + Vector3.up * 0.09f, new Vector3(0.12f, 0.015f, 0.105f), Facing(deg));      // 뚜껑 띠
+                b0.Box(dark, OnWall(deg, ringY + 0.39f, 0.02f), new Vector3(0.03f, 0.03f, 0.04f), Facing(deg));   // 걸이 고리
+            }
+            for (int j = 0; j < 2; j++)
+            {
+                Vector3 a = OnWall(103f, ringY + 0.5f + j * 0.07f, 0.06f), b = OnWall(122f, ringY + 0.5f + j * 0.07f, 0.06f);
+                b0.Bar(dark, a, b, 0.028f);                                                               // 총열 통 (Laufschützer)
+                b0.Cyl(black, a, (a - b).normalized, 0.032f, 0.02f, 10);
+                b0.Cyl(black, b, (b - a).normalized, 0.032f, 0.02f, 10);
+            }
+        }
         {   // 구급함
             Vector3 p = OnWall(125f, roofIn - 0.4f, 0.06f);
             b0.Box(paint, p, new Vector3(0.26f, 0.17f, 0.1f), Facing(125f));
@@ -918,7 +1147,81 @@ public class TigerInteriorView : MonoBehaviour
         b0.Box(dark, new Vector3(T.x, T.y, rzF * 0.92f - 0.06f), new Vector3(0.9f, 0.7f, 0.1f));
         for (int i = 0; i < 8; i++) { float a = i * Mathf.PI / 4f; b0.Cyl(steel, new Vector3(T.x + Mathf.Cos(a) * 0.38f, T.y + Mathf.Sin(a) * 0.28f, rzF * 0.92f - 0.115f), Vector3.forward, 0.018f, 0.02f, 6); }
 
+        // ── 포탑 안 세부 (실물 단면도 참고) ──
+        Material hyd = Mat("int_steel", new Color(0.36f, 0.4f, 0.3f), 0.3f, 0.4f);   // 짙은 올리브 (유압 장치)
+        // 환풍기에서 오른쪽 벽으로 이어지는 흰 주름 호스 (포연 배출), 쇠띠로 천장에 고정
+        {
+            var hose = new List<Vector3>
+            {
+                fan + new Vector3(0.13f, -0.04f, 0f),
+                Vector3.Lerp(fan, OnWall(72f, roofIn - 0.05f, 0.1f), 0.5f) + Vector3.down * 0.02f,
+                OnWall(72f, roofIn - 0.05f, 0.1f),
+                OnWall(88f, roofIn - 0.06f, 0.08f),
+                OnWall(100f, roofIn - 0.08f, 0.08f),
+                OnWall(100f, roofIn - 0.2f, 0.08f),
+            };
+            b0.Tube(whiteM, hose, 0.03f, 10);
+            for (int i = 0; i + 1 < hose.Count; i++)
+            {
+                Vector3 d = hose[i + 1] - hose[i]; float len = d.magnitude; if (len < 0.04f) continue;
+                int nr = Mathf.Max(1, Mathf.RoundToInt(len / 0.05f));
+                for (int k = 1; k < nr; k++) b0.Cyl(whiteM, Vector3.Lerp(hose[i], hose[i + 1], k / (float)nr), d, 0.034f, 0.012f, 10);   // 주름
+            }
+            for (int i = 1; i < hose.Count - 1; i++)
+            {
+                b0.Cyl(dark, hose[i], hose[i + 1] - hose[i - 1], 0.037f, 0.018f, 10);                         // 고정 쇠띠
+                b0.Bar(dark, hose[i] + Vector3.up * 0.03f, new Vector3(hose[i].x, roofIn, hose[i].z), 0.012f);   // 천장 걸이
+            }
+            Vector3 end = hose[hose.Count - 1];
+            b0.Cyl(dark, end + Vector3.down * 0.03f, Vector3.up, 0.038f, 0.05f, 10, 0.045f);                 // 끝 깔때기
+        }
+        // 천장-벽 이음 리벳 줄 (포 정면 쪽은 포방패라 빼고)
+        for (int deg = -180; deg < 180; deg += 12)
+        {
+            if (Mathf.Abs(deg) < 40) continue;
+            Vector3 p = OnWall(deg, roofIn - 0.015f, 0.012f);
+            b0.Cyl(steel, p, Inward(p), 0.011f, 0.01f, 6);
+        }
+        // 포탑 벽 보강 띠 + 전선 고정 클립 (오른쪽 앞 벽, 장전수 쪽)
+        b0.Bar(paint, OnWall(42f, ringY + 0.12f, 0.02f), OnWall(95f, ringY + 0.12f, 0.02f), 0.02f);
+        for (int deg = 46; deg <= 92; deg += 9)
+        {
+            Vector3 p = OnWall(deg, ringY + 0.12f, 0.035f);
+            b0.Box(dark, p, new Vector3(0.035f, 0.04f, 0.02f), Facing(deg));
+        }
+        {
+            var cab = new List<Vector3>();
+            for (int deg = 44; deg <= 94; deg += 5) cab.Add(OnWall(deg, ringY + 0.14f, 0.04f));
+            b0.Tube(black, cab, 0.008f);
+        }
+        // 유압 선회 장치 (포탑 바구니 바닥 가운데, 포 바로 아래): 엔진 축 → 유압 펌프 → 선회 모터
+        {
+            Vector3 u0 = new Vector3(Mathf.Clamp(T.x + 0.08f, -0.25f, 0.25f), floorY, 0.08f);
+            b0.Box(dark, u0 + Vector3.up * 0.015f, new Vector3(0.46f, 0.03f, 0.4f));                       // 받침판
+            for (int sx = -1; sx <= 1; sx += 2) for (int sz = -1; sz <= 1; sz += 2)
+                b0.Cyl(steel, u0 + new Vector3(sx * 0.2f, 0.035f, sz * 0.17f), Vector3.up, 0.013f, 0.015f, 6);   // 받침 볼트
+            b0.Box(hyd, u0 + Vector3.up * 0.16f, new Vector3(0.34f, 0.26f, 0.28f));                          // 펌프 몸체
+            b0.Box(hyd, u0 + new Vector3(0f, 0.3f, 0f), new Vector3(0.28f, 0.03f, 0.22f));                     // 위 뚜껑
+            for (int i = 0; i < 4; i++) b0.Box(hyd, u0 + new Vector3(-0.172f, 0.08f + i * 0.05f, 0f), new Vector3(0.012f, 0.02f, 0.22f));   // 냉각 핀
+            b0.Cyl(hyd, u0 + new Vector3(0.24f, 0.15f, 0f), Vector3.right, 0.1f, 0.16f, 16);                  // 선회 모터
+            b0.Cyl(dark, u0 + new Vector3(0.33f, 0.15f, 0f), Vector3.right, 0.06f, 0.03f, 12);                 // 모터 끝 덮개
+            b0.Cyl(hyd, u0 + new Vector3(-0.05f, 0.4f, 0.06f), Vector3.up, 0.07f, 0.17f, 14);                  // 작동유 통
+            b0.Cyl(dark, u0 + new Vector3(-0.05f, 0.495f, 0.06f), Vector3.up, 0.03f, 0.025f, 8);               // 주입구 마개
+            b0.Cyl(black, u0 + new Vector3(0f, -0.14f, 0f), Vector3.up, 0.04f, 0.26f, 10);                     // 차체 쪽 구동축 (바닥 아래로)
+            b0.Cyl(dark, u0 + new Vector3(0.1f, 0.2f, -0.145f), Vector3.forward, 0.035f, 0.02f, 10);           // 압력계
+            b0.Cyl(whiteM, u0 + new Vector3(0.1f, 0.2f, -0.157f), Vector3.forward, 0.028f, 0.004f, 10);
+            // 포수 발판(선회 페달)으로 가는 유압관 2가닥
+            Vector3 ped = new Vector3(gx + 0.05f, floorY + 0.06f, gz + 0.42f);
+            for (int k = 0; k < 2; k++)
+            {
+                float o = (k - 0.5f) * 0.05f;
+                Vector3 a = u0 + new Vector3(-0.17f, 0.06f + o, -0.06f + o);
+                b0.Tube(black, new List<Vector3> { a, a + new Vector3(-0.08f, -0.04f, 0f), new Vector3(Mathf.Lerp(a.x, ped.x, 0.6f), floorY + 0.025f, Mathf.Lerp(a.z, ped.z, 0.5f) + o), ped + new Vector3(0.12f, -0.03f, o) }, 0.01f);
+            }
+        }
+
         _root = Emit(b0, turret, "TigerInterior_Turret");
+        BuildVisionGlass();
         Transform hullParent = hull != null ? hull : turret.parent;
         if (hullParent != null)
         {
@@ -947,6 +1250,7 @@ public class TigerInteriorView : MonoBehaviour
             // 포미 쪽 부품은 모두 B만큼 뒤로 (z - B). 포신 뿌리·주퇴기 통은 그만큼 길어짐
             float z0 = -B;
             var g = new MB();    // 크래들·방호틀·조준경·MG 등 (포와 함께 오르내리기만 함)
+            g.ko = true; g.koName = "포"; g.koOffset = T; g.koXZ = cup; g.koR = 0.26f; g.koY0 = eyeIn - 0.85f; g.koY1 = eyeIn + 0.03f;
             var rc = new MB();   // 쏘면 뒤로 밀리는 것: 포미 고리·약실·개폐 크랭크·포신 뿌리 (+ 폐쇄기)
             rc.Box(steel, new Vector3(0f, 0f, z0 - 0.12f), new Vector3(0.46f, 0.44f, 0.34f));               // 포미 고리
             rc.Cyl(black, new Vector3(0f, 0f, z0 - 0.286f), Vector3.forward, 0.06f, 0.012f, 16);            // 약실 입구 (포신 축, 폐쇄기가 내려가면 보임)
@@ -971,14 +1275,175 @@ public class TigerInteriorView : MonoBehaviour
                 g.Box(dark, new Vector3(-0.23f, -0.34f * Mathf.Cos(a), -0.34f * Mathf.Sin(a) + 0.05f), new Vector3(0.03f, 0.04f, 0.035f), Quaternion.Euler(-a * Mathf.Rad2Deg, 0f, 0f));
             }
             float gy = -0.1f;   // 주퇴 방호틀 + 포수 쪽 방호판 + 탄피 자루 (포미 뒤로)
-            g.Tube(paint, new List<Vector3> { new Vector3(0.3f, gy, z0 - 0.3f), new Vector3(0.32f, gy, z0 - 1.2f), new Vector3(-0.32f, gy, z0 - 1.2f), new Vector3(-0.3f, gy, z0 - 0.3f) }, 0.018f, 8);
-            g.Bar(paint, new Vector3(0.32f, gy, z0 - 1.2f), new Vector3(0.32f, gy - 0.25f, z0 - 1.15f), 0.03f);
-            g.Bar(paint, new Vector3(-0.32f, gy, z0 - 1.2f), new Vector3(-0.32f, gy - 0.25f, z0 - 1.15f), 0.03f);
-            g.Bar(paint, new Vector3(0.3f, gy, z0 - 0.3f), new Vector3(0.22f, gy + 0.05f, z0 + 0.05f), 0.025f);   // 방호틀을 크래들에 거는 팔
-            g.Bar(paint, new Vector3(-0.3f, gy, z0 - 0.3f), new Vector3(-0.22f, gy + 0.05f, z0 + 0.05f), 0.025f);
-            g.Box(paint, new Vector3(-0.33f, gy + 0.08f, z0 - 0.78f), new Vector3(0.012f, 0.3f, 0.8f));
-            g.Box(canvas, new Vector3(0f, gy - 0.22f, z0 - 0.82f), new Vector3(0.52f, 0.34f, 0.68f), Quaternion.Euler(8f, 0f, 0f));
-            g.Box(canvas, new Vector3(0f, gy - 0.42f, z0 - 0.8f), new Vector3(0.4f, 0.12f, 0.56f), Quaternion.Euler(8f, 0f, 0f));
+            // 방호틀·탄피 자루: 실제 티거처럼 포미 뒤에서 포탑 뒤 벽 가까이까지 길게
+            // 전차장 자리(큐폴라 아래)를 지나는 뒷부분은 전차장 좌석 높이 아래로 꺾어 내려 1인칭 몸을 가로지르지 않게
+            float side = Mathf.Abs(cup.x - T.x) - 0.26f - 0.04f;              // 포 축에서 전차장 몸 가장자리까지
+            float gw = Mathf.Clamp(side, 0.24f, 0.32f);                        // 방호틀 반폭
+            // 뒤끝 한계: 포탑 뒤 벽은 둥근 타원(옆 rx, 뒤 rzB)이라 가운데보다 양옆 모서리 쪽 벽이 훨씬 앞에 있음 → 방호틀 네 모서리가 벽에 닿지 않게.
+            // 링 높이보다 아래로 내려간 부분은 더 좁은 바스켓(링 안쪽)이 한계
+            float RearLimit(float xTur, float yTur, float margin = 0.045f)
+            {
+                if (yTur >= ringY - 0.02f)
+                {
+                    float u = Mathf.Clamp01(Mathf.Abs(xTur) / rx);
+                    return -rzB * Mathf.Sqrt(Mathf.Max(0f, 1f - u * u)) + margin;
+                }
+                float rc = R * 0.86f;
+                return -Mathf.Sqrt(Mathf.Max(0f, rc * rc - xTur * xTur)) + margin;
+            }
+            float yLow = (eyeIn - 0.9f) - T.y;                                  // 전차장 몸 자리 아래 (포 좌표)
+            float zBend = (cup.y + 0.52f) - T.z;                                // 전차장 몸 자리 앞 가장자리보다 조금 앞 (꺾여 내려가는 동안 몸 자리에 안 걸리게, 포 좌표)
+            float GuardLen(float yRearLocal)
+            {
+                // 틀 네 모서리만 벽까지 (자루는 아래 바구니 벽에 맞춰 따로 짧게 줄임)
+                float lim = Mathf.Max(RearLimit(T.x - gw, T.y + yRearLocal), RearLimit(T.x + gw, T.y + yRearLocal));
+                return Mathf.Clamp((T.z + z0) - lim, 0.6f, 2.0f);
+            }
+            float gL = GuardLen(gy);
+            bool dip = side < gw + 0.02f && yLow < gy && zBend > (z0 - gL) + 0.1f && zBend < z0 - 0.35f;
+            if (dip) { gL = GuardLen(yLow); dip = zBend > (z0 - gL) + 0.1f; if (!dip) gL = GuardLen(gy); }
+            float zEnd = z0 - gL;
+            float yRear = dip ? yLow : gy;
+            var railL = new List<Vector3>();
+            var railR = new List<Vector3>();
+            foreach (float s in new[] { 1f, -1f })
+            {
+                var r = s > 0f ? railR : railL;
+                r.Add(new Vector3(s * (gw - 0.02f), gy, z0 - 0.3f));
+                if (dip) { r.Add(new Vector3(s * gw, gy, zBend)); r.Add(new Vector3(s * gw, yLow, zBend - 0.18f)); }
+                r.Add(new Vector3(s * gw, yRear, zEnd));
+            }
+            var frame = new List<Vector3>(railR);
+            for (int k = railL.Count - 1; k >= 0; k--) frame.Add(railL[k]);
+            g.Tube(paint, frame, 0.018f, 8);
+            // 뒤끝 아래로 내린 다리·받침판: 아래쪽이 링 밑(좁은 바구니)으로 내려가 벽에 닿으면 짧게
+            float drop = 0.2f;
+            while (drop > 0.08f && zEnd + 0.05f < BagLimit(gw, yRear - drop)) drop -= 0.02f;
+            g.Bar(paint, new Vector3(gw, yRear, zEnd), new Vector3(gw, yRear - drop, zEnd + 0.05f), 0.03f);
+            g.Bar(paint, new Vector3(-gw, yRear, zEnd), new Vector3(-gw, yRear - drop, zEnd + 0.05f), 0.03f);
+            g.Bar(paint, new Vector3(gw - 0.02f, gy, z0 - 0.3f), new Vector3(0.22f, gy + 0.05f, z0 + 0.05f), 0.025f);   // 방호틀을 크래들에 거는 팔
+            g.Bar(paint, new Vector3(-gw + 0.02f, gy, z0 - 0.3f), new Vector3(-0.22f, gy + 0.05f, z0 + 0.05f), 0.025f);
+            // 포수 쪽 방호판 (앞쪽 절반)
+            // 전차장·포수 쪽 가림막: 튀어나온 탄피가 전차장 쪽으로 튀지 않게 레일을 따라 높게 세운 철판 (실물은 위 가장자리를 말아 둠).
+            // 전차장 자리 아래로 꺾여 내려간 뒷부분은 몸 자리에 걸리지 않게 낮게
+            {
+                float sc = cup.x < T.x ? -1f : 1f;
+                var shieldRail = sc < 0f ? railL : railR;
+                float koBottom = (eyeIn - 0.85f) - T.y;   // 전차장 몸 자리 바닥 (포 좌표)
+                for (int k = 0; k + 1 < shieldRail.Count; k++)
+                {
+                    Vector3 a = shieldRail[k], b = shieldRail[k + 1];
+                    Vector3 d = b - a; float len = d.magnitude; if (len < 0.05f) continue;
+                    bool lowSeg = dip && k >= 1;
+                    float rise = lowSeg ? Mathf.Clamp(koBottom - Mathf.Max(a.y, b.y) - 0.03f, 0.02f, 0.25f) : 0.26f;
+                    var rot = Quaternion.LookRotation(d / len, Vector3.up);
+                    Vector3 mid = (a + b) * 0.5f + new Vector3(sc * 0.012f, (rise - 0.13f) * 0.5f, 0f);
+                    g.Box(paint, mid, new Vector3(0.012f, rise + 0.13f, len + 0.015f), rot);
+                    Vector3 up = Vector3.up * rise + new Vector3(sc * 0.012f, 0f, 0f);
+                    g.Bar(paint, a + up, b + up, 0.022f);                                                      // 말아 올린 위 가장자리
+                    if (rise > 0.15f)                                                                          // 세로 보강대
+                        for (float f = 0.25f; f < 1f; f += 0.5f)
+                        {
+                            Vector3 q = Vector3.Lerp(a, b, f) + new Vector3(sc * 0.022f, 0f, 0f);
+                            g.Bar(paint, q + Vector3.down * 0.12f, q + Vector3.up * rise, 0.018f);
+                        }
+                }
+                // 뒤끝 모서리를 안쪽으로 둥글게 감아 막음
+                Vector3 e = shieldRail[shieldRail.Count - 1];
+                float riseE = dip ? Mathf.Clamp(koBottom - e.y - 0.03f, 0.02f, 0.25f) : 0.26f;
+                g.Box(paint, new Vector3(e.x - sc * 0.06f, e.y + (riseE - 0.13f) * 0.5f, e.z + 0.012f), new Vector3(0.14f, riseE + 0.13f, 0.012f));
+            }
+            // 탄피 자루 (캔버스): 방호틀 아래에 길게 매달림. 앞쪽은 레일 높이, 뒤쪽(꺾인 곳)은 낮은 레일 아래
+            float bw = gw * 2f - 0.1f;
+            // 포 좌표 (x, y) 높이에서 벽에 닿지 않는 가장 뒤 z (양옆 모서리 기준)
+            float BagLimit(float halfW, float yLocal) => Mathf.Max(RearLimit(T.x - halfW, T.y + yLocal), RearLimit(T.x + halfW, T.y + yLocal)) - T.z;
+            void Bag(float zf, float zr, float top)
+            {
+                // 자루 몸통·바닥이 각자 높이에서 포탑 벽/바구니 벽에 닿지 않게 뒤끝을 줄임
+                float zr1 = Mathf.Max(zr, BagLimit(bw * 0.5f, top - 0.34f));
+                float len = zf - zr1; if (len < 0.15f) return;
+                g.Box(canvas, new Vector3(0f, top - 0.17f, (zf + zr1) * 0.5f), new Vector3(bw, 0.3f, len), Quaternion.Euler(4f, 0f, 0f));
+                float zr2 = Mathf.Max(zr1, BagLimit((bw - 0.12f) * 0.5f, top - 0.42f));
+                float len2 = (zf - zr2) * 0.9f;
+                if (len2 > 0.1f) g.Box(canvas, new Vector3(0f, top - 0.36f, zf - len2 * 0.5f - 0.03f), new Vector3(bw - 0.12f, 0.1f, len2), Quaternion.Euler(4f, 0f, 0f));
+                if (zr1 > zr + 0.03f) g.Box(canvas, new Vector3(0f, top - 0.1f, (zr + zr1) * 0.5f), new Vector3(bw, 0.16f, zr1 - zr + 0.02f));   // 뒤쪽은 얕게
+            }
+            if (dip) { Bag(z0 - 0.35f, zBend - 0.02f, gy - 0.03f); Bag(zBend - 0.2f, zEnd + 0.05f, yLow - 0.03f); }
+            else Bag(z0 - 0.35f, zEnd + 0.05f, gy - 0.03f);
+            for (int k = 1; k <= 3; k++)   // 자루를 방호틀에 거는 고리
+            {
+                float zz = z0 - 0.3f - (gL - 0.35f) * k / 4f;
+                float yy = dip && zz < zBend - 0.18f ? yLow : gy;
+                g.Bar(dark, new Vector3(gw, yy, zz), new Vector3(bw * 0.5f, yy - 0.05f, zz), 0.012f);
+                g.Bar(dark, new Vector3(-gw, yy, zz), new Vector3(-bw * 0.5f, yy - 0.05f, zz), 0.012f);
+            }
+            // ── 방호틀 세부 (실물: 흰 철판을 접은 상자형 틀 + 뒤끝 받침판 + 캔버스 자루) ──
+            // 레일 아래로 늘어진 옆 철판 + 아래 접힌 테두리
+            foreach (var rail in new[] { railR, railL })
+            {
+                float sgn = rail == railR ? 1f : -1f;
+                for (int k = 0; k + 1 < rail.Count; k++)
+                {
+                    Vector3 a = rail[k], b = rail[k + 1];
+                    Vector3 d = b - a; float len = d.magnitude; if (len < 0.05f) continue;
+                    var rot = Quaternion.LookRotation(d / len, Vector3.up);
+                    Vector3 mid = (a + b) * 0.5f + new Vector3(sgn * 0.006f, -0.075f, 0f);
+                    g.Box(paint, mid, new Vector3(0.01f, 0.13f, len + 0.02f), rot);                                   // 옆 철판
+                    g.Box(paint, mid + new Vector3(-sgn * 0.016f, -0.065f, 0f), new Vector3(0.035f, 0.008f, len), rot);  // 아래 접힌 테두리
+                    int nb = Mathf.Max(1, Mathf.RoundToInt(len / 0.18f));
+                    for (int t = 0; t <= nb; t++)                                                                     // 리벳
+                    {
+                        Vector3 q = Vector3.Lerp(a, b, (t + 0.5f) / (nb + 1f)) + new Vector3(sgn * 0.013f, -0.035f, 0f);
+                        g.Cyl(steel, q, Vector3.right * sgn, 0.007f, 0.006f, 6);
+                    }
+                }
+            }
+            // 크래들에 거는 팔 이음쇠 (볼트 판)
+            foreach (float s in new[] { 1f, -1f })
+            {
+                Vector3 j = new Vector3(s * (gw - 0.02f), gy, z0 - 0.3f);
+                g.Box(dark, j + new Vector3(s * 0.012f, -0.02f, 0.03f), new Vector3(0.012f, 0.09f, 0.1f));
+                for (int t = 0; t < 2; t++) g.Cyl(steel, j + new Vector3(s * 0.02f, -0.02f, 0.005f + t * 0.05f), Vector3.right * s, 0.009f, 0.008f, 6);
+                Vector3 c2 = new Vector3(s * 0.22f, gy + 0.05f, z0 + 0.05f);
+                g.Box(dark, c2, new Vector3(0.05f, 0.06f, 0.06f));                                                   // 크래들 쪽 받침
+            }
+            // 뒤끝 받침판: 튀어나온 탄피를 막아 자루로 떨어뜨림 (살짝 앞으로 기울임) + 고무 완충대
+            g.Box(paint, new Vector3(0f, yRear - drop * 0.5f, zEnd + 0.03f), new Vector3(gw * 2f, drop + 0.02f, 0.012f), Quaternion.Euler(-14f, 0f, 0f));
+            g.Box(black, new Vector3(0f, yRear - drop * 0.25f, zEnd + 0.07f), new Vector3(gw * 2f - 0.12f, drop * 0.5f, 0.045f), Quaternion.Euler(-14f, 0f, 0f));
+            g.Bar(paint, new Vector3(-gw, yRear - drop - 0.01f, zEnd + 0.06f), new Vector3(gw, yRear - drop - 0.01f, zEnd + 0.06f), 0.014f);
+            for (int t = -1; t <= 1; t += 2) g.Cyl(steel, new Vector3(t * (gw - 0.1f), yRear - 0.05f, zEnd + 0.095f), Vector3.forward, 0.01f, 0.01f, 6);
+            // 자루 입구 쇠테 (앞쪽) + 자루를 두르는 가죽 띠
+            g.Bar(dark, new Vector3(-bw * 0.5f, gy - 0.03f, z0 - 0.36f), new Vector3(bw * 0.5f, gy - 0.03f, z0 - 0.36f), 0.01f);
+            for (int k = 1; k <= 4; k++)
+            {
+                float zz = z0 - 0.35f - (gL - 0.4f) * k / 5f;
+                bool low = dip && zz < zBend - 0.2f;
+                if (dip && zz < zBend && zz > zBend - 0.2f) continue;   // 꺾이는 틈
+                float top = (low ? yLow : gy) - 0.03f;
+                if (zz < BagLimit(bw * 0.5f, top - 0.34f) + 0.02f) continue;   // 자루가 얕아진 뒤쪽엔 띠 없음
+                g.Box(leather, new Vector3(0f, top - 0.17f, zz), new Vector3(bw + 0.012f, 0.31f, 0.035f), Quaternion.Euler(4f, 0f, 0f));
+                g.Box(leather, new Vector3(0f, top - 0.36f, zz - 0.03f), new Vector3(bw - 0.11f, 0.11f, 0.035f), Quaternion.Euler(4f, 0f, 0f));
+            }
+            // 자루 안의 빈 탄피 몇 개 (위로 반쯤 보임): 88mm 탄피 길이 약 0.57m, 지름 약 0.09m
+            {
+                float zFrontEnd = dip ? zBend : zEnd;
+                float zc0 = z0 - 0.42f;
+                if (zc0 - 0.58f > zFrontEnd + 0.05f)
+                {
+                    float topY = gy - 0.03f - 0.02f;
+                    var cases = new[] { (x: -0.07f, yaw: 4f, m: caseM), (x: 0.075f, yaw: -6f, m: brass) };
+                    foreach (var c in cases)
+                    {
+                        Vector3 ax = Quaternion.Euler(-4f, c.yaw, 0f) * Vector3.back;
+                        Vector3 baseP = new Vector3(c.x, topY + 0.01f, zc0);
+                        g.Cyl(c.m, baseP + ax * 0.28f, ax, 0.045f, 0.5f, 12, 0.038f);                 // 몸통 (입구 쪽으로 가늘어짐)
+                        g.Cyl(c.m, baseP + ax * 0.55f, ax, 0.038f, 0.05f, 10, 0.03f);                 // 목
+                        g.Cyl(c.m, baseP + ax * 0.02f, ax, 0.052f, 0.018f, 12);                       // 테 (림)
+                        g.Cyl(brass, baseP - ax * 0.005f, ax, 0.012f, 0.006f, 8);                      // 뇌관
+                    }
+                }
+            }
+            Debug.Log($"[TigerInterior] 방호틀 길이 {gL:0.00}m, 반폭 {gw:0.00}m, 전차장 자리 아래로 꺾음 {dip} (꺾는 곳 z {zBend:0.00}, 낮은 높이 {yLow:0.00}) / 포 축 x {T.x:0.00}, 큐폴라 ({cup.x:0.00}, {cup.y:0.00})");
             // 동축 MG34: 포방패 쪽에서 뒤로 (총몸은 포미 옆까지)
             float mz = Mathf.Max(z0 * 0.5f, -0.45f);
             g.Box(black, new Vector3(0.36f, -0.02f, mz - 0.12f), new Vector3(0.06f, 0.11f, 0.34f));
@@ -987,6 +1452,24 @@ public class TigerInteriorView : MonoBehaviour
             g.Box(black, new Vector3(0.36f, -0.1f, mz - 0.25f), new Vector3(0.035f, 0.11f, 0.04f), Quaternion.Euler(-15f, 0f, 0f));
             g.Box(canvas, new Vector3(0.36f, -0.18f, mz - 0.05f), new Vector3(0.13f, 0.15f, 0.2f));
             g.Box(dark, new Vector3(0.36f, -0.16f, mz - 0.18f), new Vector3(0.05f, 0.2f, 0.05f), Quaternion.Euler(20f, 0f, 0f));
+            {
+                // 송탄 덮개(위)·송탄판(왼쪽으로 튀어나옴), 총몸 뒤 마개, 방아쇠울
+                g.Box(dark, new Vector3(0.36f, 0.05f, mz - 0.08f), new Vector3(0.072f, 0.03f, 0.17f));
+                g.Box(dark, new Vector3(0.36f, 0.068f, mz - 0.02f), new Vector3(0.02f, 0.012f, 0.03f));            // 덮개 걸쇠
+                g.Box(black, new Vector3(0.305f, 0.025f, mz - 0.08f), new Vector3(0.05f, 0.025f, 0.05f));
+                g.Cyl(black, new Vector3(0.36f, -0.01f, mz - 0.305f), Vector3.forward, 0.03f, 0.025f, 10);
+                g.Box(black, new Vector3(0.36f, -0.08f, mz - 0.2f), new Vector3(0.012f, 0.012f, 0.07f));
+                // 탄띠: 왼쪽 아래 탄띠 자루에서 송탄판으로 휘어 올라옴 (7.92mm 탄이 줄줄이)
+                Vector3 b0p = new Vector3(0.24f, -0.14f, mz - 0.06f), b1p = new Vector3(0.27f, 0.02f, mz - 0.07f), b2p = new Vector3(0.31f, 0.025f, mz - 0.08f);
+                g.Box(canvas, new Vector3(0.22f, -0.22f, mz - 0.06f), new Vector3(0.1f, 0.14f, 0.16f));            // 탄띠 자루 (Gurtsack)
+                for (int i = 0; i < 12; i++)
+                {
+                    float t = i / 11f;
+                    Vector3 q = Vector3.Lerp(Vector3.Lerp(b0p, b1p, t), Vector3.Lerp(b1p, b2p, t), t);   // 2차 곡선
+                    g.Cyl(brass, q, Vector3.forward, 0.006f, 0.055f, 6);                                     // 탄 (탄띠 방향과 직각)
+                    g.Box(black, q + Vector3.up * 0.004f, new Vector3(0.013f, 0.004f, 0.06f));               // 탄띠 고리
+                }
+            }
             // 포수 조준경 TZF 9b: 포방패에서 포수 눈까지 긴 관
             float s0 = z0 - 0.4f, s1 = 0.6f;
             g.Cyl(steel, new Vector3(-0.28f, 0.06f, (s0 + s1) * 0.5f), Vector3.forward, 0.042f, s1 - s0, 12);

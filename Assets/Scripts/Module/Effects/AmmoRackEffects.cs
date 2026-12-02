@@ -33,6 +33,10 @@ public class AmmoRackEffects : TankEffectsManager
     [SerializeField] private float fadeOutSeconds = 2.5f;
     [SerializeField] private float destroyBuffer = 0.5f;
 
+    [Header("Ammo Fire")]
+    [Tooltip("탄약고 불길(유폭 대신 불이 솟는 경우)이 타는 시간. 이 시간이 지나면 천천히 잦아들며 꺼짐")]
+    [SerializeField] private float ammoFireSeconds = 12f;
+
     [Header("Death")]
     [SerializeField] private float deathDelay = 0.3f;
 
@@ -120,6 +124,10 @@ public class AmmoRackEffects : TankEffectsManager
         }
 
         blowoff.BlowOff(explosionPoint.position);
+        // 내 전차: 전차장 시점 연출 (해치 안 = 실내에 불길 솟고 하얗게 날아감, 밖 = 번쩍 + 잠깐 느리게 날아감)
+        if (moduleMgr != null && moduleMgr.GetComponent<PlayerTankSoundController>() != null) CookOffPlayerFx.Play(t);
+        // 유폭 뒤 연출: 파편·잔해 → 불기둥 → 연쇄 유폭 → 검은 연기 기둥과 그을린 차체 (CookOffFx)
+        CookOffFx.Play(t, moduleMgr != null ? moduleMgr.transform : transform.root, soundController);
 
         if (followParent)
             explosionInstance.transform.SetParent(t, worldPositionStays: true);
@@ -215,6 +223,7 @@ public class AmmoRackEffects : TankEffectsManager
         Vector3 spawnPos = t.TransformPoint(localOffset);
 
         fireInstance = PoolManager.Instance.Spawn(ammoFirePrefab, spawnPos, Quaternion.identity);
+        FlipbookFix.Apply(fireInstance);   // 불 텍스처가 격자째 찍히지 않게 (8×8 플립북)
         EffectFader.FadeIn(fireInstance, 1.5f);
 
         if (followParent)
@@ -222,7 +231,26 @@ public class AmmoRackEffects : TankEffectsManager
 
         Invoke(nameof(SpawnSmoke), 2.5f);
 
+        // 불길은 정해진 시간 뒤 반드시 꺼짐. 예전엔 "일정 시간 뒤 끄기"(autoStopAfterTime)가 꺼진 탄약고(내 티거 차체 좌·우 탄약고)는
+        // 영원히 탔고, 탄약고 부품이 파괴되며 이 오브젝트가 꺼지면 Update도 멈춰 끌 수가 없었음 → 늘 살아 있는 풀 관리자에서 시간을 잼
+        var flame = fireInstance;
+        if (PoolManager.Instance != null) PoolManager.Instance.StartCoroutine(StopFlameLater(flame, Mathf.Max(3f, ammoFireSeconds)));
+
         Debug.Log($"[FIRE] Ammo destroyed -> fire spawned on {gameObject.name}");
+    }
+
+    private IEnumerator StopFlameLater(GameObject flame, float seconds)
+    {
+        yield return new WaitForSeconds(seconds);
+        if (flame == null) yield break;
+        if (this != null && fireInstance == flame) { StopFire(); yield break; }
+        // 이 컴포넌트가 사라졌거나 다른 불로 바뀌었으면 불길만 직접 끔 (아직 켜져 있으면)
+        if (flame.activeInHierarchy)
+        {
+            WreckEffectManager.Instance?.Unregister(flame);
+            flame.transform.SetParent(null);
+            EffectFader.FadeOutAndReturn(flame, Mathf.Max(1.5f, fadeOutSeconds));
+        }
     }
 
     public override void StopFire()

@@ -22,8 +22,8 @@ public enum ModuleType
     Commander,
     MachineGunner,
     Ammo,
-    FuelTank
-    
+    FuelTank,
+    MachineGun   // 동축·차체 기관총 (MachineGunModules가 실행 중에 붙임) — 맨 뒤에 추가해 기존 저장 값은 그대로
 }
 
 public interface IDamageable
@@ -66,6 +66,13 @@ public class ModuleDamageController : MonoBehaviour, IDamageable
     public string PartName => partName;
     public PartSide Side => side;
     public void BindManager(ModuleManager mgr) => this.mgr = mgr;
+
+    /// <summary>실행 중에 만든 부품 설정 (MachineGunModules)</summary>
+    public void Configure(ModuleType type, PartSide partSide, string name, float hpMax)
+    {
+        moduleType = type; side = partSide; partName = name;
+        maxHp = Mathf.Max(1f, hpMax); hp = maxHp;
+    }
 
     void Awake()
     {

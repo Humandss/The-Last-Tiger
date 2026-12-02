@@ -23,6 +23,7 @@ public class TigerInteriorCrew : MonoBehaviour
         public Quaternion spineRest, neckRest;
         public Arm armL, armR, legL, legR;
         public ModuleDamageController module;
+        public ModuleType type;
         public float hipsH, headH;   // 서 있을 때 엉덩이·정수리 높이 (발바닥 기준, 모델에서 잼)
     }
 
@@ -36,6 +37,7 @@ public class TigerInteriorCrew : MonoBehaviour
     private float _floorY, _roofIn, _breechBack;   // _breechBack: 포미가 포이보다 뒤로 빠진 거리
     private readonly List<Vector3> _binPoints = new List<Vector3>();      // 차체 기준점 좌표 (탄약고 맨 윗줄 탄 가운데)
     private Body _gunner, _loader;
+    private float _loaderFall;   // 장전수 쓰러짐 0~1 (죽으면 천천히 주저앉음, 수리로 살아나면 다시 일어남)
     private LoaderController _loaderCtl;
     private float _wedgeOpen = 1f, _breath;
     private readonly List<Material> _mats = new List<Material>();
@@ -95,7 +97,7 @@ public class TigerInteriorCrew : MonoBehaviour
 
         var root = go.transform;
         root.SetParent(_container, true);
-        var b = new Body { root = root, hips = Find(root, "Bone"), spine = Find(root, "Bone.001"), neck = Find(root, "Bone.024") };
+        var b = new Body { type = type, root = root, hips = Find(root, "Bone"), spine = Find(root, "Bone.001"), neck = Find(root, "Bone.024") };
         if (b.hips == null || b.spine == null) { Destroy(go); return null; }
         b.spineRest = b.spine.localRotation;
         if (b.neck != null) b.neckRest = b.neck.localRotation;
@@ -310,7 +312,17 @@ public class TigerInteriorCrew : MonoBehaviour
         PoseLoader();
     }
 
-    private static bool Dead(Body b) => b.module != null && b.module.Hp <= 0f;
+    private static bool Dead(Body b)
+    {
+        if (b.module == null && Time.frameCount % 30 == 0)   // 처음 만들 때 내 전차(Player 태그)를 못 찾았으면 다시 찾음
+        {
+            var player = GameObject.FindWithTag("Player");
+            if (player != null)
+                foreach (var m in player.GetComponentsInChildren<ModuleDamageController>(true))
+                    if (m.Type == b.type) { b.module = m; break; }
+        }
+        return b.module != null && b.module.State == ModuleState.Destroyed;
+    }
 
     private void Place(Body b, Vector3 hipsWorld, Quaternion facing)
     {
@@ -403,16 +415,21 @@ public class TigerInteriorCrew : MonoBehaviour
         float room = (_roofIn - 0.08f) - _floorY;
         float stoop = Mathf.Max(0f, b.headH - room);
         float hipsH = b.hipsH - stoop - 0.25f * bend;
-        Place(b, stand + up * hipsH, facing);
-        Vector3 fwd = facing * Vector3.forward, right = facing * Vector3.right;
-        if (dead) { Lean(b, 55f, 30f); }
-        else Lean(b, 6f + 42f * bend + 12f * ram + Mathf.Sin(_breath * 1.3f) * 0.8f, 10f * bend);
+        // 죽으면: 무릎이 꺾이며 바닥에 털썩 주저앉고 상체·고개가 앞으로 푹 꺾임 (약 0.5초)
+        _loaderFall = Mathf.MoveTowards(_loaderFall, dead ? 1f : 0f, Time.deltaTime * (dead ? 2.2f : 0.8f));
+        float fall = _loaderFall * _loaderFall;   // 처음엔 천천히, 끝에 털썩
+        Vector3 fwd0 = facing * Vector3.forward;
+        Place(b, stand + up * Mathf.Lerp(hipsH, 0.2f, fall) - fwd0 * 0.12f * fall, facing);
+        Vector3 fwd = fwd0, right = facing * Vector3.right;
+        float aliveLean = 6f + 42f * bend + 12f * ram + Mathf.Sin(_breath * 1.3f) * 0.8f;
+        Lean(b, Mathf.Lerp(aliveLean, 68f, fall), Mathf.Lerp(10f * bend, 42f, fall));
 
         foreach (var leg in new[] { b.legL, b.legR })
             if (leg != null)
             {
                 Vector3 foot = stand + right * leg.side * 0.16f + fwd * (leg.side > 0 ? 0.08f : -0.05f) + up * 0.08f;
-                TwoBone(leg, foot, fwd + up * 0.2f);
+                Vector3 footDown = stand + right * leg.side * 0.22f + fwd * (leg.side > 0 ? 0.55f : 0.38f) + up * 0.06f;   // 바닥에 다리를 뻗음
+                TwoBone(leg, Vector3.Lerp(foot, footDown, fall), fwd + up * Mathf.Lerp(0.2f, 1f, fall) + right * leg.side * 0.3f * fall);
             }
 
         // 탄 위치·방향
@@ -442,7 +459,11 @@ public class TigerInteriorCrew : MonoBehaviour
         //  폐쇄기가 닫히는 순간(진행 86%~): 손가락이 끼지 않게 왼손을 홱 빼냄
         Vector3 restL = b.spine.position + fwd * 0.22f - right * 0.2f - up * 0.05f;
         Vector3 restR = b.spine.position + fwd * 0.22f + right * 0.2f - up * 0.05f;
-        if (dead) { restL = stand + fwd * 0.2f - right * 0.2f + up * 0.6f; restR = stand + fwd * 0.2f + right * 0.2f + up * 0.6f; }
+        if (fall > 0f)   // 팔은 축 늘어져 손등이 바닥에 닿음
+        {
+            restL = Vector3.Lerp(restL, stand + fwd * 0.15f - right * 0.32f + up * 0.07f, fall);
+            restR = Vector3.Lerp(restR, stand + fwd * 0.3f + right * 0.26f + up * 0.07f, fall);
+        }
         Vector3 shellFwd = shellRot * Vector3.forward, shellUp = shellRot * Vector3.up;
         Vector3 underRear = shellPos - shellFwd * 0.25f - shellUp * 0.06f;
         Vector3 underFront = shellPos + shellFwd * 0.15f - shellUp * 0.06f;

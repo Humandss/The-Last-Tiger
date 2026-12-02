@@ -27,6 +27,9 @@ public class DecalBudgetManager : MonoBehaviour
     // ── 내부 상태 ─────────────────────────────────────────
 
     private float currentCullDistance;
+    // 거리 컬링은 최소 이 거리부터 (예전 100m는 쌍안경을 들었다 내릴 때마다 줌 배율에 따라 자국이 사라졌다 나타났음.
+    // 데칼 수는 위 상한(maxConcurrentDecals)으로 이미 묶여 있고, 이보다 멀면 화면에서 점보다 작음)
+    private const float FarCull = 1500f;
     private Camera mainCam;
     private bool prevIsZooming;
 
@@ -146,7 +149,7 @@ public class DecalBudgetManager : MonoBehaviour
             CameraController.cameraInstance == null ||
             !CameraController.cameraInstance.IsZooming)
         {
-            currentCullDistance = baseCullDistance;
+            currentCullDistance = Mathf.Max(baseCullDistance, FarCull);
             return;
         }
 
@@ -154,7 +157,7 @@ public class DecalBudgetManager : MonoBehaviour
         float zoomMag = Mathf.Max(1f, CameraController.cameraInstance.BaseFov
                                       / Mathf.Max(1f, mainCam.fieldOfView));
 
-        currentCullDistance = baseCullDistance * zoomMag;
+        currentCullDistance = Mathf.Max(baseCullDistance * zoomMag, FarCull);
     }
 
     private void SetVisible(DecalEntry entry, bool visible)

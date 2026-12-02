@@ -516,8 +516,14 @@ public class PlayerCrewManager : TankCrewManagerBase
     {
         base.OnCrewStateChanged(who, prev, next);
 
+        // 전차장(= 플레이어): 사망일 때만 게임 오버. 부상이면 잠깐 귀 울림·시야 흐림 (예전엔 부상만 입어도 게임 오버였음)
         if (who.Type == ModuleType.Commander)
-            moduleManager.NotifyCommanderDead();
+        {
+            if (next == ModuleState.Destroyed) moduleManager.NotifyCommanderDead();
+            else if (next == ModuleState.Damaged && prev == ModuleState.Healthy) ShellShockFx.Play(false, 3.5f);
+        }
+        else if (next != prev && next != ModuleState.Healthy)
+            PlayerTankFoley.CrewHurt(next == ModuleState.Destroyed);   // 해치 안이면 다친 승무원의 신음·비명
 
         HandlePlayerCrewStateChanged(who, next);
         GetCrewDeadState(who, next);

@@ -64,6 +64,8 @@ public static class GameFlowBootstrap
         // 포탑 전술 번호 "300" (505대대 3중대장 전차)
         if (Object.FindObjectOfType<MissionManager>() != null)
             TankNumberDecal.Attach(GameObject.FindWithTag("Player"));
+            var pl = GameObject.FindWithTag("Player");
+            if (pl != null) MachineGunModules.Ensure(pl.transform);   // 티거 동축·차체 MG34 부품 (엑스레이·피해)
         // 왼쪽 아래 전차 방위 표시 (포탑이 차체 기준으로 얼마나 돌아가 있는지)
         if (Object.FindObjectOfType<MissionManager>() != null)
             TankOrientationHUD.Attach(GameObject.FindWithTag("Player"));

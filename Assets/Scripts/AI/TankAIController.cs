@@ -53,6 +53,13 @@ public class TankAIController : MonoBehaviour
     private RetreatPhase retreatPhase;
     private CombatPhase combatPhase = CombatPhase.Sniping;
     private State currentState = State.Patrol;
+    /// <summary>교전 중 (기관총 등이 봄)</summary>
+    public bool InCombat => currentState == State.Combat;
+    /// <summary>지금 플레이어가 보이나 (거리·건물·나무·지형 가림, AI의 시야 판정과 같음). 기관총이 씀</summary>
+    public bool PlayerVisible => CanSeePlayer();
+    /// <summary>지금 움직이는 중 (초속 1.5m 이상). 달리며 쏘면 포·기관총이 더 빗나감</summary>
+    public bool IsMoving => _speedSmoothed > 1.5f;
+    private Vector3 _lastPosForSpeed; private float _speedSmoothed; private bool _speedInit;
 
     private float reverseTimer;
     private Vector3 retreatDestination;
@@ -97,6 +104,8 @@ public class TankAIController : MonoBehaviour
     private void Awake()
     {
         if (GetComponent<EnemyEngineAudio>() == null) gameObject.AddComponent<EnemyEngineAudio>();   // 적 전차 엔진·궤도 소리
+        if (GetComponent<EnemyMachineGun>() == null) gameObject.AddComponent<EnemyMachineGun>();     // 동축 기관총 (노출된 전차장을 노림)
+        MachineGunModules.Ensure(transform);                                                          // 기관총 부품 (엑스레이·피해)
         if (player == null)
         {
             var playerGo = GameObject.FindWithTag("Player");
@@ -123,6 +132,14 @@ public class TankAIController : MonoBehaviour
 
     private void Update()
     {
+        // 속도 (위치 변화로): 달리며 쏠 때 정확도 감소에 씀
+        if (Time.deltaTime > 0f)
+        {
+            if (!_speedInit) { _speedInit = true; _lastPosForSpeed = transform.position; }
+            float v = Vector3.Distance(transform.position, _lastPosForSpeed) / Time.deltaTime;
+            _lastPosForSpeed = transform.position;
+            _speedSmoothed = Mathf.Lerp(_speedSmoothed, v, 1f - Mathf.Exp(-Time.deltaTime * 3f));
+        }
         if (!isActive) return;
 
         if (currentState != State.Retreat && ShouldRetreat())
@@ -200,6 +217,14 @@ public class TankAIController : MonoBehaviour
 
     private void UpdateCombat()
     {
+        if (!CanSeePlayer() && flankActive && Time.time < flankUntil)
+        {
+            // 우회 기동 중에 잠깐 가려진 것(숲·언덕을 돌아가는 중)이면 수색으로 끊지 않고 계속 돌아감.
+            // 포는 플레이어 쪽에 계속 겨눠 두어 다시 보이는 순간 바로 쏨 (예전: 가려지는 순간 우회를 그만두고 수색 → 우회 중엔 거의 못 쐈음)
+            driver.SetDestination(flankPoint);
+            AimTurretAtPlayer();
+            return;
+        }
         if (!CanSeePlayer())
         {
             isReacting = false;
@@ -537,7 +562,8 @@ public class TankAIController : MonoBehaviour
         }
         _lastAimAt = now;
         gunner.RangeErrorFrac = _rangeErr;
-        gunner.DispersionMul = Mathf.Max(0.1f, profile.dispersionMul);
+        // 달리면서 쏘면(우회 중 등) 포가 흔들려 더 퍼짐 (멈춰 쏠 때의 1.8배). 당시 전차는 안정기가 없어 짧게 멈춰 쏘는 게 보통이었음
+        gunner.DispersionMul = Mathf.Max(0.1f, profile.dispersionMul) * (IsMoving ? 1.8f : 1f);
     }
 
     private void AimTurretAtPlayer()

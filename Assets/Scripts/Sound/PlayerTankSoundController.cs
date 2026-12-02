@@ -207,16 +207,92 @@ public class PlayerTankSoundController : SoundController
         _reloadCo = null;
     }
     public void PlayFireCrewVoice() => PlayCrewVoicesWithRadio(fireCrewClip, 1f, CrewSubtitleCue.Fire);
-    public void PlayReloadCrewVoice() => PlayCrewVoicesWithRadio(reloadCrewClip, 1f, CrewSubtitleCue.Reload);
+    public void PlayReloadCrewVoice()
+    {
+        if (!PlayRecordedLine("Reloaded", ReloadedSubs, CrewSubtitleCue.Reload, 1f))
+            PlayCrewVoicesWithRadio(reloadCrewClip, 1f, CrewSubtitleCue.Reload);
+    }
+    // 장전 완료 (장전수): Geladen! / Geladen – fertig! / Kanone geladen! / Feuerbereit!
+    private static readonly string[] ReloadedSubs = { "장전 완료!", "장전 완료, 준비됐다!", "주포 장전 완료!", "사격 준비 완료!" };
     public void PlayTargetDown() => PlayCrewVoicesWithRadio(targetDownCrewClip, 1f, CrewSubtitleCue.TargetTankDown);
-    public void PlayAPLoad() => PlayCrewVoicesWithRadio(loadAP, flyByVolume, CrewSubtitleCue.LoadAP);
+    public void PlayAPLoad()
+    {
+        if (!PlayRecordedLine("LoadAP", LoadAPSubs, CrewSubtitleCue.LoadAP, flyByVolume))
+            PlayCrewVoicesWithRadio(loadAP, flyByVolume, CrewSubtitleCue.LoadAP);
+    }
+
+    // ── 새로 녹음한 승무원 대사 묶음 (Resources/Voice/Crew/<폴더>/ 파일 이름 순서 = 자막 순서) ─────
+    // 철갑탄 장전 (전차장): Panzergranate! / Panzergranate laden! / Laden – Panzergranate! / Ladeschütze, Panzergranate! / Panzergranate, schnell!
+    private static readonly string[] LoadAPSubs = { "철갑탄!", "철갑탄 장전!", "장전 – 철갑탄!", "장전수, 철갑탄!", "철갑탄, 서둘러!" };
+    // 포수 보고 (우리 포탄이 적에게): 관통 / 비관통 / 도탄 / 격파
+    private static readonly string[] PenetratedSubs = { "관통!", "명중, 관통했다!", "직격! 관통!", "들어갔다! 관통!", "뚫었다!" };
+    private static readonly string[] NoPenSubs = { "관통 실패!", "안 뚫렸다!", "명중, 하지만 관통 실패!", "장갑에 막혔다!", "젠장, 안 뚫렸다!" };
+    private static readonly string[] RicochetSubs = { "도탄!", "튕겨 나갔다!", "도탄이다!", "튕겼다, 다시 쏜다!" };
+    // 사격 (포수): Feuer! / Feuer frei! / Schuss! / Abfeuern! / Feuer – raus damit!
+    private static readonly string[] FireSubs = { "발사!", "사격!", "쏜다!", "발포!", "발사, 날려 보내!" };
+    private static readonly string[] TargetDownSubs = { "격파!", "적 전차 격파!", "격파! 불타고 있다!", "직격! 끝장났다!", "이제 꼼짝도 안 한다!" };
+
+    // 승무원 사망 (전차장). 파일 순서: _01 = "…가 당했다!", _02 = "… 전사!"
+    private static readonly string[] GunnerDeadSubs = { "포수가 당했다!", "포수 전사!" };
+    private static readonly string[] DriverDeadSubs = { "조종수가 당했다!", "조종수 전사!" };
+    private static readonly string[] MGDeadSubs = { "무전수가 당했다!", "무전수 전사!" };
+    private static readonly string[] LoaderDeadSubs = { "장전수가 당했다!", "장전수 전사!" };
+    private static bool RecordedSetFor(CrewSubtitleCue cue, out string folder, out string[] subs)
+    {
+        switch (cue)
+        {
+            case CrewSubtitleCue.LoadAP: folder = "LoadAP"; subs = LoadAPSubs; return true;
+            case CrewSubtitleCue.EnemyInSight: folder = "EnemySpotted"; subs = EnemySubs; return true;
+            case CrewSubtitleCue.Reload: folder = "Reloaded"; subs = ReloadedSubs; return true;
+            case CrewSubtitleCue.Penetrated: folder = "Penetrated"; subs = PenetratedSubs; return true;
+            case CrewSubtitleCue.NoPenetration: folder = "NoPenetration"; subs = NoPenSubs; return true;
+            case CrewSubtitleCue.Ricocheted: folder = "Ricochet"; subs = RicochetSubs; return true;
+            case CrewSubtitleCue.TargetTankDown: folder = "TargetDown"; subs = TargetDownSubs; return true;
+            case CrewSubtitleCue.Fire: folder = "Fire"; subs = FireSubs; return true;
+            case CrewSubtitleCue.GunnerDead: folder = "GunnerDead"; subs = GunnerDeadSubs; return true;
+            case CrewSubtitleCue.DriverDead: folder = "DriverDead"; subs = DriverDeadSubs; return true;
+            case CrewSubtitleCue.MGDead: folder = "MGDead"; subs = MGDeadSubs; return true;
+            case CrewSubtitleCue.LoaderDead: folder = "LoaderDead"; subs = LoaderDeadSubs; return true;
+        }
+        folder = null; subs = null; return false;
+    }
+    private static readonly Dictionary<string, AudioClip[]> _lineSets = new Dictionary<string, AudioClip[]>();
+    private readonly Dictionary<string, int> _lastLine = new Dictionary<string, int>();
+
+    /// <summary>녹음 대사 묶음에서 하나를 골라(바로 전과 다른 것) 자막과 함께 무전으로 재생. 파일이 없으면 false (예전 소리로)</summary>
+    private bool PlayRecordedLine(string folder, string[] subs, CrewSubtitleCue cue, float volume)
+    {
+        if (!_lineSets.TryGetValue(folder, out var clips))
+        {
+            clips = Resources.LoadAll<AudioClip>("Voice/Crew/" + folder);
+            System.Array.Sort(clips, (x, y) => string.CompareOrdinal(x.name, y.name));
+            _lineSets[folder] = clips;
+        }
+        if (clips == null || clips.Length == 0) return false;
+        int i = UnityEngine.Random.Range(0, clips.Length);
+        if (clips.Length > 1 && _lastLine.TryGetValue(folder, out int last) && i == last) i = (i + 1) % clips.Length;
+        _lastLine[folder] = i;
+        string spk = "전차장";
+        if (subtitleManager != null && subtitleManager.TryGetLine(cue, out var s, out _) && !string.IsNullOrEmpty(s)) spk = s;
+        PlayCrewLineWithRadio(clips[i], spk, subs[Mathf.Min(i, subs.Length - 1)], GetSpeaker(cue) ?? folder, volume);
+        return true;
+    }
+    // 화재 발생 (전차장): Feuer! Wir brennen! / Brand im Kampfraum! / Feuer! Feuerlöscher, schnell!  (Voice/Crew/FireOutbreak, 녹음 없으면 조용)
+    private static readonly string[] FireOutbreakSubs = { "불이다! 불붙었다!", "전투실에 화재!", "불이다! 소화기, 빨리!" };
+    public void PlayFireOutbreakVoice() => PlayRecordedLine("FireOutbreak", FireOutbreakSubs, CrewSubtitleCue.LoadAP, 1f);
     public void PlayHELoad() => PlayCrewVoicesWithRadio(loadHE, flyByVolume, CrewSubtitleCue.LoadHE);
     // 관통 음성은 1프레임 지연 — 같은 프레임에 격파 보고가 오면 suppress됨
     public void PlayPenetratedCrewVoice()      { if (!HitReportReady()) return; StartCoroutine(DelayedCrewVoice(tankPenetrationCrewClip, 1f, CrewSubtitleCue.Penetrated)); }
     public void PlayNonePenetratedCrewVoice()  { if (!HitReportReady()) return; PlayCrewVoicesWithRadio(tankNonePenetrationCrewClip, 1f, CrewSubtitleCue.NoPenetration); }
     public void PlayRicochetCrewVoice()        { if (!HitReportReady()) return; PlayCrewVoicesWithRadio(tankRicochetCrewClip, 1f, CrewSubtitleCue.Ricocheted); }
     private bool HitReportReady() { if (Time.time - _hitReportLastTime < hitReportCooldown) return false; _hitReportLastTime = Time.time; return true; }
-    public void PlayInSightCrewVoice() =>  PlayCrewVoicesWithRadio(enemyInSightCrewClip, 1f, CrewSubtitleCue.EnemyInSight);
+    public void PlayInSightCrewVoice()
+    {
+        if (!PlayRecordedLine("EnemySpotted", EnemySubs, CrewSubtitleCue.EnemyInSight, 1f))
+            PlayCrewVoicesWithRadio(enemyInSightCrewClip, 1f, CrewSubtitleCue.EnemyInSight);
+    }
+    // 적 발견 (전차장): Feindpanzer! / Achtung, Feindpanzer! / Feindpanzer voraus! / Da! Feindpanzer! / Feind in Sicht!
+    private static readonly string[] EnemySubs = { "적 전차!", "주의, 적 전차!", "전방에 적 전차!", "저기! 적 전차다!", "적 발견!" };
     public void PlayDriverDeadCrewVoice() => PlayCrewVoicesWithRadio(driverDeadCrewClip, 1f, CrewSubtitleCue.DriverDead);
     public void PlayMGDeadCrewVoice() => PlayCrewVoicesWithRadio(mgDeadCrewClip, 1f, CrewSubtitleCue.MGDead);
     public void PlayGunnerDeadCrewVoice() => PlayCrewVoicesWithRadio(gunnerDeadCrewClip, 1f, CrewSubtitleCue.GunnerDead);
@@ -234,6 +310,7 @@ public class PlayerTankSoundController : SoundController
     // 해치 안에 있으면 주포·포탑 소리도 전차 안에서 듣는 소리로 (Squad 44 INT 녹음)
     protected override AudioClip[] CurrentGunFireClips =>
         CommanderHatch.Inside01 > 0.5f && InteriorAudio.Fire88 != null ? InteriorAudio.Fire88 : base.CurrentGunFireClips;
+    protected override float EchoMuffle => CommanderHatch.Inside01 > 0.5f ? 0.35f : 1f;   // 해치 안: 바깥 울림은 강철 너머로 작게
     protected override AudioClip CurrentTurretClip =>
         CommanderHatch.Inside01 > 0.5f && InteriorAudio.TurretLoop != null ? InteriorAudio.TurretLoop : base.CurrentTurretClip;
 
@@ -325,8 +402,30 @@ public class PlayerTankSoundController : SoundController
         LogLoopSourceDiagnostics("Awake");
     }
 
+    private void SetupRadioVoiceSource()
+    {
+        if (radioSource == null || radioSource.GetComponent<RadioVoiceFx>() != null) return;
+        var go = new GameObject("Audio_RadioVoice");
+        go.transform.SetParent(transform, false);
+        var src = go.AddComponent<AudioSource>();
+        var o = radioSource;
+        src.outputAudioMixerGroup = o.outputAudioMixerGroup;
+        src.playOnAwake = false; src.loop = false;
+        src.volume = o.volume; src.pitch = o.pitch; src.priority = o.priority;
+        src.spatialBlend = o.spatialBlend; src.panStereo = o.panStereo; src.spread = o.spread;
+        src.rolloffMode = o.rolloffMode; src.minDistance = o.minDistance; src.maxDistance = o.maxDistance;
+        src.dopplerLevel = o.dopplerLevel; src.reverbZoneMix = o.reverbZoneMix;
+        src.bypassEffects = o.bypassEffects; src.bypassListenerEffects = o.bypassListenerEffects; src.bypassReverbZones = o.bypassReverbZones;
+        go.AddComponent<RadioVoiceFx>();
+        radioSource = src;
+    }
+
     private void Start()
     {
+        // 무전 목소리: 후두 마이크·좁은 대역·찌그러짐·잡음 (radio 믹서 앞에서)
+        // 소리 필터는 같은 오브젝트의 소리 전부에 걸리므로(전차 본체엔 엔진·포성 소스도 있음 → 엔진이 무전처럼 웅웅거리고 목소리를 덮었음)
+        // 무전 전용 자식 오브젝트에 소스를 새로 만들어 거기에만 건다
+        SetupRadioVoiceSource();
         if (moduleManager == null) moduleManager = GetComponent<ModuleManager>();
         if (moduleManager != null)
         {
@@ -371,8 +470,10 @@ public class PlayerTankSoundController : SoundController
             var cols = Physics.OverlapSphere(transform.position, flyByRadius, shellMask);
             foreach (var col in cols)
             {
-                var shell = col.GetComponent<BallisticManager>();
+                // 충돌체는 탄의 자식("collider")에 붙어 있어서 부모에서 찾아야 함 (예전엔 늘 null → 총알·내 포탄도 포탄 스치는 소리를 냈음)
+                var shell = col.GetComponentInParent<BallisticManager>();
                 if (shell != null && shell.isPlayerShell) continue;
+                if (shell != null && shell.IsBullet) continue;   // 기관총 총알은 포탄 스치는 소리 대신 BulletAudio의 "딱"
 
                 PlayFlyBy();
                 cooldownTimer = flyByCooldown;
@@ -974,6 +1075,9 @@ public class PlayerTankSoundController : SoundController
     public void PlayCrewVoicesWithRadio(AudioClip[] clips, float voiceVolume, CrewSubtitleCue cue)
     {
         if (_crewSilenced || CutsceneMute) return; // 탄약고 폭발 후 차단 / 컷씬 중
+
+        // 새로 녹음한 대사 묶음이 있으면 그것으로 (자막도 대사마다 맞춤)
+        if (RecordedSetFor(cue, out string folder, out string[] subs) && PlayRecordedLine(folder, subs, cue, voiceVolume)) return;
 
         AudioClip clip = GetRandomClip(clips);
         if (clip == null) return;

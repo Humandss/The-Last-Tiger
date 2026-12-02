@@ -1158,6 +1158,9 @@ public class PlayerCrewInteriorOverlay : MonoBehaviour
         if (n.Contains("Track"))       return side + "궤도";
         if (n.Contains("Fuel"))        return side + "연료탱크";
         if (n.Contains("Machine Gunner")) return "무전수";
+        if (n == MachineGunModules.CoaxName) return "동축 기관총";
+        if (n == MachineGunModules.HullName) return "차체 기관총";
+        if (n == MachineGunModules.RearName) return "포탑 후방 기관총";
         if (n.Contains("Gunner"))      return "포수";
         if (n.Contains("Ammo"))        return "탄약고";
         if (n.Contains("Engine"))      return "엔진";

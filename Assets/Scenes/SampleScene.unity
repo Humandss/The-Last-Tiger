@@ -48792,6 +48792,7 @@ MonoBehaviour:
     type: 3}
   onlyOnce: 1
   engineFireChance: 0.3
+  extinguishSeconds: 6
 --- !u!114 &202421993
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -51268,6 +51269,7 @@ MonoBehaviour:
     type: 3}
   onlyOnce: 1
   engineFireChance: 0.3
+  extinguishSeconds: 6
 --- !u!1 &214379457
 GameObject:
   m_ObjectHideFlags: 0
@@ -224468,6 +224470,7 @@ MonoBehaviour:
     type: 3}
   onlyOnce: 0
   engineFireChance: 0.3
+  extinguishSeconds: 6
 --- !u!1001 &900419343
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -238104,6 +238107,7 @@ MonoBehaviour:
   popStartDelay: 0.1
   fadeOutSeconds: 2.5
   destroyBuffer: 0.5
+  ammoFireSeconds: 12
   deathDelay: 0.3
 --- !u!114 &959147074
 MonoBehaviour:
@@ -297186,6 +297190,7 @@ MonoBehaviour:
     type: 3}
   onlyOnce: 1
   engineFireChance: 0.3
+  extinguishSeconds: 6
 --- !u!114 &1202924561
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -355303,6 +355308,7 @@ MonoBehaviour:
   popStartDelay: 0.1
   fadeOutSeconds: 2.5
   destroyBuffer: 0.5
+  ammoFireSeconds: 12
   deathDelay: 0.3
 --- !u!114 &1438332392
 MonoBehaviour:
@@ -388084,6 +388090,7 @@ MonoBehaviour:
   popStartDelay: 0.1
   fadeOutSeconds: 2.5
   destroyBuffer: 0.5
+  ammoFireSeconds: 12
   deathDelay: 0.3
 --- !u!114 &1567205752
 MonoBehaviour:
@@ -404755,6 +404762,7 @@ MonoBehaviour:
   popStartDelay: 0.1
   fadeOutSeconds: 2.5
   destroyBuffer: 0.5
+  ammoFireSeconds: 12
   deathDelay: 0.3
 --- !u!114 &1629556572
 MonoBehaviour:
@@ -443844,6 +443852,7 @@ MonoBehaviour:
     type: 3}
   onlyOnce: 1
   engineFireChance: 0.3
+  extinguishSeconds: 6
 --- !u!4 &1775894882 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: dcaf5bf38a82f6447bddc6e1c7c1a120,
@@ -467783,6 +467792,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   enemyTanks: []
   emergencyOrderDelay: 3
+  phase1TankCount: 4
   emergencyData: {fileID: 11400000, guid: 0d1145a9211745c40b613674ddc7c483, type: 2}
   reinforcementPrefab:
   - {fileID: 3677499112721208452, guid: d55334200aea7d64ca8fa71c60c25850, type: 3}
@@ -540259,6 +540269,7 @@ MonoBehaviour:
   popStartDelay: 0.1
   fadeOutSeconds: 2.5
   destroyBuffer: 0.5
+  ammoFireSeconds: 12
   deathDelay: 0.3
 --- !u!4 &1130384161965627842
 Transform:
@@ -568437,6 +568448,7 @@ MonoBehaviour:
     type: 3}
   onlyOnce: 1
   engineFireChance: 0.3
+  extinguishSeconds: 6
 --- !u!1 &4104087985746419965
 GameObject:
   m_ObjectHideFlags: 0
@@ -572309,6 +572321,7 @@ MonoBehaviour:
     type: 3}
   onlyOnce: 1
   engineFireChance: 0.3
+  extinguishSeconds: 6
 --- !u!65 &5475487493271297134
 BoxCollider:
   m_ObjectHideFlags: 0
@@ -572368,6 +572381,7 @@ MonoBehaviour:
   popStartDelay: 0.1
   fadeOutSeconds: 2.5
   destroyBuffer: 0.5
+  ammoFireSeconds: 12
   deathDelay: 0.3
 --- !u!33 &5485256741850482303
 MeshFilter:
@@ -597805,6 +597819,7 @@ MonoBehaviour:
     type: 3}
   onlyOnce: 1
   engineFireChance: 0.3
+  extinguishSeconds: 6
 --- !u!33 &7582109608214721331
 MeshFilter:
   m_ObjectHideFlags: 0

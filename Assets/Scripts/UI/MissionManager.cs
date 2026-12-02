@@ -18,6 +18,8 @@ public class MissionManager : MonoBehaviour
     [Tooltip("비워두면 씬의 TankAIController 전부를 자동 탐색합니다.")]
     [SerializeField] private TankAIController[] enemyTanks;
     [SerializeField] private float emergencyOrderDelay = 3f;
+    [Tooltip("첫 페이즈 적 전차(T-34-76) 수. 씬에 켜진 게 모자라면 꺼 둔 T-34-76을 줄 끝에 이어 세우고, 많으면 줄 끝부터 끔")]
+    [SerializeField] private int phase1TankCount = 4;
 
     [Header("Phase 2 — 긴급 지령")]
     [SerializeField] private MissionBriefingData emergencyData;
@@ -88,6 +90,7 @@ public class MissionManager : MonoBehaviour
             StartCoroutine(PreviewIntroOnly());
         }
 #endif
+        EnsurePhase1Count(phase1TankCount);   // 첫 페이즈 적 전차 수 고정 (숲 엄폐보다 먼저)
         AmbushTreeCover.Build();   // 처음 T-34-76 종대를 숲 속에 숨김 → 움직이며 숲 밖으로 나옴
         SubscribeEnemies();
         _p1Target = enemyDestroyedHandlers.Count;
@@ -99,6 +102,48 @@ public class MissionManager : MonoBehaviour
     private void OnDestroy()
     {
         UnsubscribeAll();
+    }
+
+    // ── 첫 페이즈 전차 수 ───────────────────────────────
+    private static void EnsurePhase1Count(int want)
+    {
+        if (want <= 0) return;
+        var all = FindObjectsByType<TankAIController>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        var active = new List<TankAIController>();
+        var spare = new List<TankAIController>();
+        foreach (var a in all)
+        {
+            if (a == null || !a.name.Contains("T-34-76")) continue;
+            if (a.gameObject.activeInHierarchy) active.Add(a);
+            else if (a.transform.parent == null || a.transform.parent.gameObject.activeInHierarchy) spare.Add(a);
+        }
+        if (active.Count == 0) return;
+        // 횡대 방향(전차들이 늘어선 축)과 간격
+        active.Sort((x, y) => x.transform.position.x.CompareTo(y.transform.position.x));
+        Vector3 first = active[0].transform.position, last = active[active.Count - 1].transform.position;
+        Vector3 step = active.Count > 1 ? (last - first) / (active.Count - 1) : active[0].transform.right * 34f;
+        step.y = 0f;
+        if (step.magnitude < 15f) step = step.normalized * 34f;
+
+        while (active.Count > want)   // 많으면 줄 끝부터 끔
+        {
+            var drop = active[active.Count - 1];
+            drop.gameObject.SetActive(false);
+            active.RemoveAt(active.Count - 1);
+        }
+        while (active.Count < want && spare.Count > 0)
+        {
+            var add = spare[0]; spare.RemoveAt(0);
+            Vector3 p = active[active.Count - 1].transform.position + step;
+            // 땅 높이
+            if (Physics.Raycast(p + Vector3.up * 200f, Vector3.down, out var hit, 400f, LayerMask.GetMask("Ground", "Default"), QueryTriggerInteraction.Ignore))
+                p.y = hit.point.y;
+            add.transform.SetPositionAndRotation(p, active[active.Count - 1].transform.rotation);
+            add.gameObject.SetActive(true);
+            active.Add(add);
+            Debug.Log($"[MissionManager] 첫 페이즈 전차 추가: {add.name} @ {p}");
+        }
+        if (active.Count < want) Debug.LogWarning($"[MissionManager] 첫 페이즈 전차를 {want}대로 맞추지 못함 (켤 수 있는 T-34-76 부족: {active.Count}대)");
     }
 
     // ── 이벤트 구독 ──────────────────────────────────────

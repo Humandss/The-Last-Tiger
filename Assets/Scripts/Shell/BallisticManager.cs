@@ -15,6 +15,11 @@ public class BallisticManager : MonoBehaviour
     private ShellSoundController shellSoundController;
     [SerializeField] private ShellData shell;
     public ShellData Shell => shell;
+    /// <summary>총알(소구경, 20mm 미만): 같은 탄도·관통·도탄 계산을 쓰되, 효과·소리는 총알용 (폭발 불꽃·포탄 소리·화면 흔들림·파편 없음)</summary>
+    public bool IsBullet => shell != null && shell.caliber < 20f;
+    /// <summary>실행 중에 탄 자료를 바꿈 (적 기관총이 포탄 틀을 빌려 총알로 쓸 때)</summary>
+    public void SetShellData(ShellData data) { if (data != null) shell = data; }
+    private bool _bulletCracked;   // 이번 비행에서 귀 옆을 스치는 소리를 냈음
     [SerializeField] private GameObject explosionPrefab;
 
     [Header("Impact Decals")]
@@ -150,14 +155,54 @@ public class BallisticManager : MonoBehaviour
     }
 #endif
 
+    // 탄 뒤를 따라가는 공기 굴절(아지랑이, PS_ShellFlyByEffects) 크기를 구경에 맞춤.
+    // 프리팹에서는 부모 크기(0.76·0.85·0.88·1.22)로 맞추려 했지만 파티클이 "자기 크기만"(Local) 모드라 효과가 없었음 → 계층 크기를 따르게 바꾸고
+    // 크기 = 구경/88 (88mm = 지금 그대로, 122mm 1.39배, 76mm 0.87배, 기관총 7.62mm 0.09배)
+    private Transform _haze;
+    private bool _hazeTried;
+    private void ScaleHazeToCaliber()
+    {
+        if (!_hazeTried)
+        {
+            _hazeTried = true;
+            foreach (var t in GetComponentsInChildren<Transform>(true))
+                if (t.name.Contains("FlyBy") || t.name.Contains("HeatHaze")) { _haze = t; break; }
+            if (_haze != null)
+                foreach (var ps in _haze.GetComponentsInChildren<ParticleSystem>(true)) { var m = ps.main; m.scalingMode = ParticleSystemScalingMode.Hierarchy; }
+        }
+        if (_haze == null || shell == null) return;
+        float k = Mathf.Clamp(shell.caliber / 88f, 0.05f, 2f);
+        Vector3 ps0 = _haze.parent != null ? _haze.parent.lossyScale : Vector3.one;
+        _haze.localScale = new Vector3(k / Mathf.Max(1e-4f, ps0.x), k / Mathf.Max(1e-4f, ps0.y), k / Mathf.Max(1e-4f, ps0.z));
+    }
+
+    // ── 예광 꼬리 길이·굵기를 구경에 맞춤 (예전: 모든 탄이 굵기 0.5m, 꼬리 0.075초 ≈ 60m로 같았음 — 기관총 총알도 포탄만 한 꼬리)
+    //  굵기: 88mm 0.5m 기준 구경^0.8 비례 (76mm 0.45, 122mm 0.65), 총알 0.06m
+    //  길이: 88mm 30m 기준 구경 비례 (76mm 26m, 122mm 42m), 총알 8m. 날아가는 속도에 맞춰 시간으로 바꿈
+    //  타는 시간: 포탄 2초(PzGr 39 예광제 기록), 총알 3초(소련 T-46 예광탄 기록)
+    public const float TracerWidth88 = 0.5f, TracerLength88 = 30f, BulletTracerWidth = 0.06f, BulletTracerLength = 8f;
+    private void ConfigureTracer()
+    {
+        if (trail == null || shell == null) return;
+        float cal = Mathf.Max(1f, shell.caliber);
+        bool bullet = IsBullet;
+        trail.widthMultiplier = bullet ? BulletTracerWidth : TracerWidth88 * Mathf.Pow(cal / 88f, 0.8f);
+        float len = bullet ? BulletTracerLength : TracerLength88 * (cal / 88f);
+        trail.time = len / Mathf.Max(100f, shell.muzzleVelocity);
+        burnTime = bullet ? 3f : 2f;
+    }
+
     public void Initialize(Vector3 position, Vector3 direction)
     {
+        ScaleHazeToCaliber();
+        ConfigureTracer();
         fuzeArmed = false;
         fuzeTimer = 0f;
         hasFuzeOrigin = false;
         fuzeOrigin = Vector3.zero;
         _detonated = false;
         _exitPending = false;
+        _bulletCracked = false;
 
         id = System.Threading.Interlocked.Increment(ref idSeq);
         isPenetratingTerrain = false;
@@ -200,7 +245,8 @@ public class BallisticManager : MonoBehaviour
         pos += velocity * dt;
 
         NotifyNearbyAI(prevPos, pos);
-        TryReportFlyby(dt);
+        if (IsBullet) TryBulletCrack(prevPos, pos);
+        else TryReportFlyby(dt);
         // 지난 걸음에 신관이 작동했고 터지는 지점이 이번 걸음 안에 있으면: 거기까지만 가서 터짐
         // (장갑에 걸음 끝 무렵 맞아 터질 곳이 다음 걸음으로 넘어간 경우)
         Vector3 stepEnd = pos;
@@ -232,6 +278,20 @@ public class BallisticManager : MonoBehaviour
         transform.position = pos;
         XRayHitCam.NotifyShellStep(id, pos);      // 피격 분석 창: 관통 후 내부 경로 기록
         TickFuze(dt);
+    }
+
+    private void TryBulletCrack(Vector3 a, Vector3 b)
+    {
+        if (_bulletCracked || CameraController.cameraInstance == null) return;
+        Vector3 ear = CameraController.cameraInstance.transform.position;
+        Vector3 ab = b - a; float L2 = ab.sqrMagnitude;
+        if (L2 < 1e-6f) return;
+        float t = Mathf.Clamp01(Vector3.Dot(ear - a, ab) / L2);
+        Vector3 c = a + ab * t;
+        float d = Vector3.Distance(c, ear);
+        if (d > 5f || t <= 0f || t >= 1f) return;     // 지나가는 순간만 (맞기 직전·직후는 피탄음으로)
+        _bulletCracked = true;
+        BulletAudio.Crack(c, d);
     }
 
     private void TryReportFlyby(float dt)
@@ -268,7 +328,7 @@ public class BallisticManager : MonoBehaviour
 
         // 카메라 흔들림 — 플레이어 탱크 hit이면 (지면 제외) 항상 발동
         // 모듈/장갑/월드 분기와 무관하게 통합 처리
-        if (hit.collider.transform.root.CompareTag("Player") &&
+        if (!IsBullet && hit.collider.transform.root.CompareTag("Player") &&
             (groundMask.value & layerBit) == 0)
         {
             TryTriggerHitShake(segDir);
@@ -277,18 +337,33 @@ public class BallisticManager : MonoBehaviour
         // 피격 사운드 — 모듈/장갑/지면/월드 어디든 명중 시 항상 재생
         // 분기 전에 호출해서 조기 return으로 누락되지 않게
         // 땅이면 흙 소리(고폭탄은 폭발+흙), 장갑·전차·그 밖은 쇳소리 "깡"
+        // 전차 장갑에 맞았으면 "깡" 소리와 불꽃은 결과(관통·비관통·도탄)를 정한 뒤 HandleArmorHit에서 따로 냄
+        //  (예전엔 도탄도 관통·비관통과 똑같은 폭발 불꽃 + "깡"이 먼저 나고, 그 위에 도탄음이 겹쳤음)
+        ArmorManager armorZone = (hitMeshMask.value & layerBit) != 0 ? FindZone(hit.point) : null;
         var hitProp = hit.collider.GetComponentInParent<PenetrableProp>();
-        if ((groundMask.value & layerBit) != 0 || (hitProp != null && !hitProp.metal))
-            shellSoundController.PlayGroundHit(hit.point, shell != null && shell.type == AmmoType.HE);   // 흙·나무·벽돌
+        bool soft = (groundMask.value & layerBit) != 0 || (hitProp != null && !hitProp.metal);
+        if (IsBullet)
+        {
+            // 총알: 흙·나무에 박히는 소리, 장갑이 아닌 쇠붙이엔 "땅" (장갑은 결과를 정한 뒤 HandleArmorHit에서)
+            if (soft) BulletAudio.Dirt(hit.point);
+            else if (armorZone == null && (moduleMask.value & layerBit) == 0) BulletAudio.Metal(hit.point, false);
+        }
         else
-            shellSoundController.PlayHit(hit.point);
-        CommanderHatch.ReportImpact(hit.point, shell != null && shell.type == AmmoType.HE);
-        PlayerTankFoley.ReportHit(hit.collider);   // 내 전차에 맞았으면 강철 울림   // 해치 밖에 나온 전차장이 튄 파편에 다칠 수 있음
+        {
+            if (soft)
+                shellSoundController.PlayGroundHit(hit.point, shell != null && shell.type == AmmoType.HE);   // 흙·나무·벽돌
+            else if (armorZone == null)
+                shellSoundController.PlayHit(hit.point);
+            CommanderHatch.ReportImpact(hit.point, shell != null && shell.type == AmmoType.HE);
+            PlayerTankFoley.ReportHit(hit.collider);
+        }   // 내 전차에 맞았으면 강철 울림   // 해치 밖에 나온 전차장이 튄 파편에 다칠 수 있음
 
         if ((moduleMask.value & layerBit) != 0 && HandleModuleHit(hit, segDir, segLen, depth))
             return;
 
-        SpawnExplosion(hit);
+        // 폭발 불꽃: 장갑은 HandleArmorHit에서, 땅에 맞은 철갑탄은 불꽃 없이 흙만 (HandleGroundHit) — 고폭탄만 땅에서도 폭발
+        bool groundHit = (groundMask.value & layerBit) != 0;
+        if (!IsBullet && armorZone == null && !(groundHit && shell.type != AmmoType.HE)) SpawnExplosion(hit);
 
         if ((groundMask.value & layerBit) != 0)
         {
@@ -298,10 +373,11 @@ public class BallisticManager : MonoBehaviour
 
         if ((hitMeshMask.value & layerBit) != 0)
         {
-            ArmorManager zone = FindZone(hit.point);
+            ArmorManager zone = armorZone;
             if (zone != null)
             {
                 bool penetrated = HandleArmorHit(hit, segDir, cosToNormal, angleToNormal, zone);
+                if (!IsBullet) PlayerTankFoley.ReportArmorResult(hit.collider, penetrated, hit.point, segDir, shell != null ? shell.caliber : 85f);   // 내 전차: 관통 = 실내 파편 소리, 비관통 = 안에서 "깡"
                 if (penetrated)
                     ContinueAfterPenetration(hit, segDir, segLen, depth);
                 return;
@@ -400,6 +476,20 @@ public class BallisticManager : MonoBehaviour
         if (module == null) return false;
 
         // 포탄 자체가 부품·승무원을 뚫고 지나감: 구경에 비례 (88mm 기준 = moduleDirectDamage)
+        if (IsBullet)
+        {
+            bool crew = module.Type == ModuleType.Commander || module.Type == ModuleType.Gunner || module.Type == ModuleType.Loader
+                        || module.Type == ModuleType.Driver || module.Type == ModuleType.MachineGunner;
+            float dmg = crew ? UnityEngine.Random.Range(30f, 55f) : 2f;
+            module.TakeDamage(dmg, DamageType.DirectHit);
+            if (crew && hit.collider.transform.root.CompareTag("Player"))
+            {
+                CameraController.cameraInstance?.TriggerHitShake(segDir, 0.8f);
+                Debug.Log($"[BULLET] {module.name} 피격 (총알) 피해 {dmg:0}");
+            }
+            PoolManager.Instance.Return(gameObject);   // 사람·부품에 박힘
+            return true;
+        }
         module.TakeDamage(moduleDirectDamage * Mathf.Clamp(shell != null ? shell.caliber / 88f : 1f, 0.5f, 2f), DamageType.DirectHit);
 
         bool penetrated = HandleObjectPenetration(hit, segDir);
@@ -451,6 +541,7 @@ public class BallisticManager : MonoBehaviour
     /// <summary>맞은 전차의 차체를 포탄 운동량만큼 출렁이게 함 (TankBodySway). fraction = 전달되는 운동량 비율</summary>
     private void RockTarget(ArmorManager zone, Vector3 segDir, float fraction)
     {
+        if (IsBullet) return;   // 총알은 전차를 흔들지 못함
         if (zone == null || shell == null) return;
         var sway = zone.GetComponentInParent<TankBodySway>();
         if (sway == null) return;
@@ -493,13 +584,31 @@ public class BallisticManager : MonoBehaviour
 
     private bool HandleArmorHit(RaycastHit hit, Vector3 segDir, float cosToNormal, float angleToNormal, ArmorManager zone)
     {
+        bool onPlayer = hit.collider.transform.root.CompareTag("Player");
+        // 총알이 큐폴라 관측창(방탄유리)에 맞음 → 유리에 박혀 금이 감 (안에서 보면 그 창이 흐려짐). 유리가 막으므로 여기서 끝
+        if (IsBullet && onPlayer && TigerInteriorView.ReportBulletHit(hit.point, segDir))
+        {
+            BulletAudio.Glass(hit.point);
+            EnemyMgFx.ArmorPing(hit.point, Vector3.Reflect(segDir, hit.normal), hit.normal);
+            PoolManager.Instance.Return(gameObject);
+            return false;
+        }
         float ricTh = RicochetThresholdDeg(zone);
         // 기준 각도 ±4° 안에서는 튕길 수도, 박힐 수도 있음 (실제 사격 시험처럼 칼같이 갈리지 않음)
         float ricChance = Mathf.InverseLerp(ricTh - 4f, ricTh + 4f, angleToNormal);
         if (shell.canRicochet && ricChance > 0f && UnityEngine.Random.value < ricChance)
         {
             Debug.Log($"[RICOCHET] zone={zone.zoneName} angle={angleToNormal:0.0} threshold={ricTh:0.0}");
-            SpawnImpactDecal(hit, ImpactType.Ricochet);
+            if (IsBullet)
+            {
+                EnemyMgFx.ArmorPing(hit.point, Vector3.Reflect(segDir, hit.normal), hit.normal);
+                BulletAudio.Ricochet(hit.point, onPlayer);
+            }
+            else
+            {
+                SpawnImpactDecal(hit, ImpactType.Ricochet);
+                RicochetSparks.Emit(hit.point, Vector3.Reflect(segDir, hit.normal), hit.normal, shell.caliber);   // 도탄: 폭발 없이 튕겨 나가는 쪽으로 불똥 줄기
+            }
             RockTarget(zone, segDir, 0.35f);           // 스치며 튕김: 일부만 전달 (튕기기 전 속도 기준)
             HandleRicochet(hit, segDir);
             if (isPlayerShell) OnEnemyRicocheted?.Invoke();
@@ -525,11 +634,25 @@ public class BallisticManager : MonoBehaviour
 
         float penMm = shell.penetrationPower * scale;
 
+        if (IsBullet && penMm < effectiveMm)
+        {
+            // 총알이 장갑에 막힘: 작은 불똥 + "땅" (자국·폭발·스캐빙 없음)
+            EnemyMgFx.ArmorPing(hit.point, Vector3.Reflect(segDir, hit.normal), hit.normal);
+            BulletAudio.Metal(hit.point, onPlayer);
+            PoolManager.Instance.Return(gameObject);
+            return false;
+        }
+
         if (penMm >= effectiveMm)
         {
             float penLeft = penMm - effectiveMm;
             Debug.Log($"[PEN] zone={zone.zoneName}, original pen ={pen:0}, effective pen={penMm:0}, original armor ={baseArmorMm:0}, eff={effectiveMm:0} angleN={angleToNormal:0}");
             SpawnImpactDecal(hit, ImpactType.Penetration);
+            SpawnExplosion(hit);
+            shellSoundController.PlayHit(hit.point);
+            // 뚫린 구멍에서 몇 초 동안 연기가 피어오름 (신관이 작동해 안에서 터질 탄이면 더 짙고 오래)
+            RicochetSparks.HoleSmoke(hit.point, hit.normal, hit.collider.transform, shell.caliber,
+                                     shell.canExplode && effectiveMm >= shell.fuzeSensitivity);
             RockTarget(zone, segDir, 0.8f);            // 관통: 대부분 안에서 멈추며 전달
             if (isPlayerShell) OnEnemyPenetrated?.Invoke();
             XRayHitCam.NotifyArmorPenetration(id, isPlayerShell, zone, hit.point, segDir, angleToNormal, baseArmorMm, effectiveMm, penMm, shell);
@@ -550,6 +673,8 @@ public class BallisticManager : MonoBehaviour
         if (shell.caliber >= 100f && ratio >= 0.75f && shell.type != AmmoType.HE)
             SpawnSpall(hit.point, segDir, 0f, 0.45f * Mathf.InverseLerp(0.75f, 1f, ratio));
         SpawnImpactDecal(hit, ImpactType.NoPenetration);
+        SpawnExplosion(hit);
+        shellSoundController.PlayHit(hit.point);
         RockTarget(zone, segDir, 1f);                  // 비관통: 장갑에서 멈추며 전부 전달
         if (isPlayerShell) OnEnemyNoPenetration?.Invoke();
         XRayHitCam.NotifyArmorNoPenetration(id, isPlayerShell, zone, hit.point, segDir, hit.normal, angleToNormal, baseArmorMm, effectiveMm, penMm, shell);
@@ -573,7 +698,7 @@ public class BallisticManager : MonoBehaviour
         return HandleObjectPenetration(hit, segDir);
     }
 
-    private void HandleRicochet(RaycastHit hit, Vector3 dirN)
+    private void HandleRicochet(RaycastHit hit, Vector3 dirN, bool metalSound = true)
     {
         if (ricochetChance >= maxRicochet) { PoolManager.Instance.Return(gameObject); return; }
 
@@ -581,7 +706,7 @@ public class BallisticManager : MonoBehaviour
 
         // 모든 도탄에 사운드 재생 — 플레이어 탱크에 맞고 튕기는 케이스도 커버
         // (Spatial audio라 거리 따라 자연 감쇠됨)
-        shellSoundController.PlayRicochet(hit.point);
+        if (metalSound && !IsBullet) shellSoundController.PlayRicochet(hit.point);   // 쇠에 튕긴 소리 (땅에서 튕기면 흙 착탄음만)
 
         Vector3 recochetAngle = Vector3.Reflect(dirN, hit.normal).normalized;
         Vector3 axis = Vector3.Cross(hit.normal, recochetAngle);
@@ -822,10 +947,15 @@ public class BallisticManager : MonoBehaviour
     {
         if (shell.canRicochet && angleToNormal >= shell.baseRicochetAngleDeg)
         {
-            HandleRicochet(hit, dirN);
+            // 땅에서 튕김: 불꽃·쇠 도탄음 없이, 튕겨 나가는 쪽으로 흙을 낮게 긁어 올림 (소리는 이미 낸 흙 착탄음)
+            if (IsBullet) EnemyMgFx.GroundPuff(hit.point, hit.normal);
+            else RicochetSparks.EmitDirt(hit.point, dirN, hit.normal, shell.caliber, ricochet: true);
+            HandleRicochet(hit, dirN, metalSound: false);
             return;
         }
 
+        if (IsBullet) EnemyMgFx.GroundPuff(hit.point, hit.normal);
+        else RicochetSparks.EmitDirt(hit.point, dirN, hit.normal, shell.caliber, ricochet: false);   // 박힘: 흙기둥
         if (shell.type == AmmoType.HE) ExplodeAt(hit.point + hit.normal * 0.1f);   // 땅 위에서
         else PoolManager.Instance.Return(gameObject);
     }
@@ -889,7 +1019,8 @@ public class BallisticManager : MonoBehaviour
         }
         pen -= farMm;
         Debug.Log($"[EXIT] 반대편 장갑을 뚫고 나감: 유효 두께 {farMm:0}, 남은 관통력 {pen:0}");
-        SpawnImpactDecal(_exitHit, ImpactType.Penetration, 1.3f);       // 바깥: 출구 구멍 (안에서 밀려 나와 들어간 구멍보다 크고 거침)
+        SpawnImpactDecal(_exitHit, ImpactType.Penetration, 1.3f);
+        RicochetSparks.HoleSmoke(_exitHit.point, _exitHit.normal, _exitHit.collider.transform, shell.caliber, false);   // 출구 구멍에도 옅게       // 바깥: 출구 구멍 (안에서 밀려 나와 들어간 구멍보다 크고 거침)
         if (_exitIsPlayer)
             TigerInteriorView.ReportPenetration(_exitHit.point, _exitDir, shell.caliber);   // 내 전차: 반대편 안쪽 벽에도 자국
         return true;

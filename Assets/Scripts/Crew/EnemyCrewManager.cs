@@ -36,7 +36,8 @@ public class EnemyCrewManager : TankCrewManagerBase
     //   같은 단계 안에서는 파괴된 것 먼저.
     // 일꾼은 전투에 지장이 적은 순서로: 무전수 → 장전수 → 조종수 → 포수
     private const int MaxSuppressions = 3;
-    private const float SuppressionSeconds = 10f;
+    // 불 끄는 시간은 난이도(AIProfile.fireSuppressSeconds): Easy 8초, Normal 6초, Hard 4초 (예전엔 모두 10초)
+    private float SuppressionSeconds => aiController != null && aiController.Profile != null ? Mathf.Max(1f, aiController.Profile.fireSuppressSeconds) : 10f;
     private int suppressionsUsed;
     private bool crewBusy;
 

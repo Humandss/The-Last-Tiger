@@ -25,6 +25,8 @@ public class AIProfile : ScriptableObject
     [Header("Crew Work (Normal 이상)")]
     [Tooltip("불이 나면 승무원이 끔 (플레이어와 같은 시간·횟수 제한)")]
     public bool crewFightsFire = false;
+    [Tooltip("불 끄는 데 걸리는 시간(초). Easy 8, Normal 6, Hard 4 (플레이어 승무원 4)")]
+    public float fireSuppressSeconds = 10f;
     [Tooltip("손상·파괴된 부품을 승무원이 고침 (플레이어와 같은 시간). 순서: 공격 부품 → 승무원 교대 → 기동 부품 → 나머지")]
     public bool crewRepairs = false;
 

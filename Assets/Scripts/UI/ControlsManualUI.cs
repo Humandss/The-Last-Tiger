@@ -201,8 +201,7 @@ public class ControlsManualUI : MonoBehaviour
         Color body = bodyColor;
         Color dim  = headerDimColor;
 
-        // 배치 (테두리 1060×860, 가운데 기준): 위 제목 → 1줄(차체·주포) → 2줄(장전·시점) → 구분선 → 3줄(내부·음성) → 안내
-        // 가운데 정렬 글이라 한 줄이 길면 양옆으로 넘침 → 줄은 짧게, 칸 가운데는 ±265 (칸 너비 500)
+        // 배치 (테두리 1060×860, 가운데 기준): 위 제목 → 두 단(왼쪽: 차체·장전·내부 / 오른쪽: 주포·시점·음성) → 구분선 → 안내
         AddManualBorder(prect, 1060f, 860f, new Color(accentColor.r, accentColor.g, accentColor.b, 0.5f));
 
         AddManualText(prect, "기밀 · 제505중전차대대 — 기갑 승무원 제식 교범", dim,
@@ -215,62 +214,96 @@ public class ControlsManualUI : MonoBehaviour
 
         AddManualDivider(prect, new Vector2(0f, 330f), 1000f, accentColor);
 
-        string hull =
-            $"<b><color={K}>차체 기동</color></b>\n" +
-            $"<color={K}>W / S</color>   전·후진\n" +
-            $"<color={K}>A / D</color>   좌·우 선회\n" +
-            $"<color={K}>Space</color>   급정지\n" +
-            $"<color={K}>Shift / Ctrl</color>   속도 강·약";
+        // 표처럼 정렬: 왼쪽·오른쪽 두 단, 각 단은 위에서부터 항목을 쌓음
+        //  항목 = 제목(왼쪽 정렬, 밑줄) + 줄마다 [키(오른쪽 정렬, 금색) | 설명(왼쪽 정렬)] → 키·설명의 세로선이 딱 맞음
+        float colL = -495f, colR = 25f, top = 305f;
+        float yL = top, yR = top;
+        yL = AddSection(prect, colL, yL, "차체 기동", null, new[] {
+            ("W / S", "전·후진"),
+            ("A / D", "좌·우 선회"),
+            ("Space", "급정지"),
+            ("Shift / Ctrl", "속도 높이기 · 낮추기") });
+        yR = AddSection(prect, colR, yR, "주포 · 사격", null, new[] {
+            ("F", "조준"),
+            ("좌클릭", "사격"),
+            ("E / Q", "사거리 늘리기 · 줄이기"),
+            ("휠 클릭", "목표 지정"),
+            ("T", "사격 중지"),
+            ("Y", "차체를 포탑 방향으로 정렬") });
+        yL = AddSection(prect, colL, yL, "장전", null, new[] {
+            ("1", "철갑탄 (AP)"),
+            ("2", "고폭탄 (HE)"),
+            ("R", "직전 탄종 재장전") });
+        yR = AddSection(prect, colR, yR, "시점 · 해치", null, new[] {
+            ("우클릭", "쌍안경 · 관측창 확대"),
+            ("휠 ↓", "해치 안으로 · 몸 숙이기"),
+            ("휠 ↑", "해치 밖으로"),
+            ("쌍안경 중 휠", "배율 조절") });
+        yL = AddSection(prect, colL, yL, "전차 내부", null, new[] {
+            ("Tab", "승무원 · 부품 상태"),
+            ("승무원 클릭", "치료 · 교대 · 소화"),
+            ("부품 클릭", "수리 지정") });
+        yR = AddSection(prect, colR, yR, "음성 지휘", "(선택)", new[] {
+            ("V 누른 채", "말하기"),
+            ("", "<color=#9A948A>예) \"포수, 사격\" · \"철갑탄 장전\"</color>") });
 
-        string gun =
-            $"<b><color={K}>주포·사격</color></b>\n" +
-            $"<color={K}>F</color>   조준\n" +
-            $"<color={K}>좌클릭</color>   사격\n" +
-            $"<color={K}>E / Q</color>   사거리 ±\n" +
-            $"<color={K}>휠클릭</color>   목표 지정\n" +
-            $"<color={K}>T</color>   사격 중지\n" +
-            $"<color={K}>Y</color>   차체 정렬";
+        // 두 단 사이 세로선
+        float bottom = Mathf.Min(yL, yR) + 10f;
+        var vl = new GameObject("MVDiv", typeof(RectTransform), typeof(Image));
+        vl.transform.SetParent(prect, false);
+        var vr = vl.GetComponent<RectTransform>();
+        vr.anchorMin = vr.anchorMax = new Vector2(0.5f, 0.5f);
+        vr.pivot = new Vector2(0.5f, 1f);
+        vr.sizeDelta = new Vector2(1f, top - bottom);
+        vr.anchoredPosition = new Vector2(0f, top);
+        var vimg = vl.GetComponent<Image>();
+        vimg.color = new Color(dim.r, dim.g, dim.b, 0.35f); vimg.raycastTarget = false;
 
-        string load =
-            $"<b><color={K}>장전</color></b>\n" +
-            $"<color={K}>1</color>   철갑탄 (AP)\n" +
-            $"<color={K}>2</color>   고폭탄 (HE)\n" +
-            $"<color={K}>R</color>   직전 탄종 재장전";
-
-        string view =
-            $"<b><color={K}>시점 · 해치</color></b>\n" +
-            $"<color={K}>우클릭</color>   쌍안경 · 관측창 확대\n" +
-            $"<color={K}>휠 ↓</color>   해치 안으로 · 몸 숙이기\n" +
-            $"<color={K}>휠 ↑</color>   해치 밖으로\n" +
-            $"<color={K}>쌍안경 중 휠</color>   배율 조절";
-
-        string crew =
-            $"<b><color={K}>전차 내부</color></b>\n" +
-            $"<color={K}>Tab</color>   승무원·부품 상태\n" +
-            $"<color={K}>승무원 클릭</color>   치료 · 교대 · 소화\n" +
-            $"<color={K}>부품 클릭</color>   수리 지정";
-
-        const float L = -265f, R = 265f;
-        int fs = baseFontSize - 4;
-        AddManualText(prect, hull, body, fs, TextAnchor.UpperCenter, new Vector2(L, 300f), new Vector2(500f, 180f));
-        AddManualText(prect, gun,  body, fs, TextAnchor.UpperCenter, new Vector2(R, 300f), new Vector2(500f, 240f));
-        AddManualText(prect, load, body, fs, TextAnchor.UpperCenter, new Vector2(L, 45f),  new Vector2(500f, 140f));
-        AddManualText(prect, view, body, fs, TextAnchor.UpperCenter, new Vector2(R, 45f),  new Vector2(500f, 170f));
-
-        AddManualDivider(prect, new Vector2(0f, -150f), 1000f, dim);
-
-        AddManualText(prect, crew, body, fs, TextAnchor.UpperCenter, new Vector2(L, -168f), new Vector2(500f, 140f));
-
-        // 음성 지휘는 짧게만 (선택 기능)
-        string voice =
-            $"<b><color={K}>음성 지휘</color></b>  <color=#9A948A>(선택)</color>\n" +
-            $"<color={K}>V</color> 누르고 말하기\n" +
-            $"<color=#9A948A>\"포수, 사격\" · \"철갑탄 장전\"</color>";
-        AddManualText(prect, voice, body, baseFontSize - 6, TextAnchor.UpperCenter, new Vector2(R, -168f), new Vector2(500f, 100f));
+        AddManualDivider(prect, new Vector2(0f, -330f), 1000f, new Color(accentColor.r, accentColor.g, accentColor.b, 0.5f));
 
         _hintText = AddManualText(prect, "▸ ESC 또는 아무 키로 닫기 ◂", dim,
                       baseFontSize - 6, TextAnchor.UpperCenter,
-                      new Vector2(0f, -340f), new Vector2(1000f, 70f));
+                      new Vector2(0f, -345f), new Vector2(1000f, 70f));
+    }
+
+    // ── 항목 하나 (제목 + 키·설명 줄들). 왼쪽 위 (x, y)에서 시작, 다음 항목이 올 y를 돌려줌 ──
+    private const float ColW = 470f, KeyW = 165f, Gap = 22f, RowH = 33f;
+    private float AddSection(RectTransform parent, float x, float y, string title, string note, (string key, string desc)[] rows)
+    {
+        string K = "#" + ColorUtility.ToHtmlStringRGB(accentColor);
+        string head = $"<b>{title}</b>" + (note != null ? $"  <size={baseFontSize - 10}><color=#9A948A>{note}</color></size>" : "");
+        AddLeftText(parent, head, accentColor, baseFontSize - 2, TextAnchor.LowerLeft, new Vector2(x, y), new Vector2(ColW, 34f));
+        // 제목 밑줄
+        var ul = new GameObject("MUnder", typeof(RectTransform), typeof(Image));
+        ul.transform.SetParent(parent, false);
+        var r = ul.GetComponent<RectTransform>();
+        r.anchorMin = r.anchorMax = new Vector2(0.5f, 0.5f);
+        r.pivot = new Vector2(0f, 0.5f);
+        r.sizeDelta = new Vector2(ColW, 1f);
+        r.anchoredPosition = new Vector2(x, y - 40f);
+        var img = ul.GetComponent<Image>();
+        img.color = new Color(accentColor.r, accentColor.g, accentColor.b, 0.35f); img.raycastTarget = false;
+
+        float ry = y - 50f;
+        int fs = baseFontSize - 5;
+        foreach (var (key, desc) in rows)
+        {
+            if (!string.IsNullOrEmpty(key))
+                AddLeftText(parent, $"<color={K}>{key}</color>", bodyColor, fs, TextAnchor.MiddleRight, new Vector2(x, ry), new Vector2(KeyW, RowH));
+            AddLeftText(parent, desc, bodyColor, fs, TextAnchor.MiddleLeft, new Vector2(x + KeyW + Gap, ry), new Vector2(ColW - KeyW - Gap, RowH));
+            ry -= RowH;
+        }
+        return ry - 26f;   // 항목 사이 여백
+    }
+
+    // 왼쪽 위 기준 라벨 (pivot 0,1)
+    private Text AddLeftText(Transform parent, string content, Color color, int fontSize, TextAnchor anchor, Vector2 topLeft, Vector2 size)
+    {
+        var t = AddManualText(parent, content, color, fontSize, anchor, topLeft, size);
+        var rect = t.rectTransform;
+        rect.pivot = new Vector2(0f, 1f);
+        rect.anchoredPosition = topLeft;
+        return t;
     }
 
     // ── 단일 리치텍스트 라벨 (pivot 상단 = anchoredPos.y가 글자 상단) ──

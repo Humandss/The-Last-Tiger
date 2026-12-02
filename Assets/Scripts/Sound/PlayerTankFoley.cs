@@ -7,6 +7,8 @@ using UnityEngine;
 ///  - 변속기: 서 있다 출발하거나 전진↔후진을 바꿀 때 티거 변속기 "덜컹" (SW_Panzer_VI_gearbox)
 ///  - 조준경 거리 조절: 포수가 거리 드럼을 돌릴 때마다 "딸깍" (Tank_sight_range, GunnerController.SetRange가 부름)
 ///  - 내 전차 피격: 안에 있으면 강철이 울리는 "쾅" (Armoured_vehicle_crash_hard_INT). 밖이면 조금 작게
+///  - 관통당함: 안에 있으면 철갑탄이 뚫고 들어오는 "콰직" (AP_impact_hull_INT) + 파편이 실내에 튀어 부딪히는 "차르르" (metal_debris_armored_medium).
+///    밖에 있으면 작게. 비관통·도탄: 안에서만 강철이 "깡" 하고 튕기는 소리 (Ricochet_impact_hull_INT)
 ///  - 엔진 손상: 냉각수 증기 새는 소리 (손상 = mid-hp, 파괴 = dead_engine), 파괴되는 순간 엔진이 "펑"
 /// 밖에서 나는 소리(증기, 스치는 포탄)는 이름 끝을 "_Ext"로 붙여 InteriorAudio가 안에서 먹먹하게 함.
 /// CommanderHatch가 함께 붙임.
@@ -23,7 +25,10 @@ public class PlayerTankFoley : MonoBehaviour
 
     [SerializeField] private float clankVolume = 0.5f;
     private AudioClip _gravelExt, _gravelInt, _steamMid, _steamDead, _tracksExt, _tracksInt;
-    private AudioClip[] _gear, _range, _ring, _boom;
+    private AudioClip[] _gear, _range, _ring, _boom, _penInt, _spall, _ricInt;
+    [SerializeField] private float penetrationVolume = 1f;
+    [SerializeField] private float spallVolume = 0.75f;
+    [SerializeField] private float nonPenInsideVolume = 0.8f;
     private AudioSource _trackExt, _trackInt, _oneShot, _steam, _clankExt, _clankInt;
     private DriverController _driver;
     private Transform _player;
@@ -44,6 +49,9 @@ public class PlayerTankFoley : MonoBehaviour
         _gear = Clips("SW_Panzer_VI_gearbox_0", 3);
         _range = Clips("Tank_sight_range_0", 6);
         _ring = Clips("Armoured_vehicle_crash_hard_INT_0", 6);
+        _penInt = Clips("AP_impact_hull_INT_0", 4);
+        _ricInt = Clips("Ricochet_impact_hull_INT_0", 4);
+        _spall = Clips("metal_debris_armored_medium_0", 7);
         _boom = Clips("engine_boom_light_initial_close_0", 4);
     }
 
@@ -166,6 +174,52 @@ public class PlayerTankFoley : MonoBehaviour
         if (_inst == null || hitCollider == null || !_inst.Bind()) return;
         if (!hitCollider.transform.IsChildOf(_inst._player)) return;
         _inst.PlayOne(_inst._ring, _inst.hitRingVolume * Mathf.Lerp(0.45f, 1f, CommanderHatch.Inside01));
+    }
+
+    /// <summary>철갑탄이 장갑에 맞은 결과. 내 전차면 관통 = 뚫고 들어오는 소리 + 실내에 튀는 파편, 비관통·도탄 = 안에서 "깡"</summary>
+    public static void ReportArmorResult(Collider hitCollider, bool penetrated, Vector3 point, Vector3 dir, float caliber)
+    {
+        if (_inst == null || hitCollider == null || !_inst.Bind()) return;
+        if (!hitCollider.transform.IsChildOf(_inst._player)) return;
+        float inside = CommanderHatch.Inside01;
+        if (penetrated)
+        {
+            _inst.PlayOne(_inst._penInt, _inst.penetrationVolume * Mathf.Lerp(0.4f, 1f, inside));
+            if (inside > 0.5f) InteriorHitFx.Play(point, dir, caliber);   // 해치 안 화면: 불꽃 파편·연기·실내등 깜빡임·흔들림
+            _inst.StartCoroutine(_inst.SpallAfter(Random.Range(0.05f, 0.15f), _inst.spallVolume * Mathf.Lerp(0.25f, 1f, inside)));
+        }
+        else if (inside > 0.5f) _inst.PlayOne(_inst._ricInt, _inst.nonPenInsideVolume * inside);
+    }
+
+    // ── 승무원 비명 (해치 안에서만, Squad 44: Sound/CrewScream/Pain·Death) ──
+    [SerializeField] private float screamVolume = 0.7f;
+    private AudioClip[] _pain, _death;
+    private int _lastScream = -1;
+    /// <summary>다른 승무원이 다치거나 전사함 (전차장 본인은 ShellShockFx가 따로)</summary>
+    public static void CrewHurt(bool dead)
+    {
+        if (_inst == null || !_inst.Bind()) { Debug.Log("[CrewScream] PlayerTankFoley 없음"); return; }   // 소리 자리를 아직 안 만들었으면 지금 만듦
+        if (CommanderHatch.Inside01 < 0.5f) { Debug.Log($"[CrewScream] 해치 밖이라 {(dead ? "비명" : "신음")} 생략"); return; }
+        if (_inst._pain == null) { _inst._pain = Resources.LoadAll<AudioClip>("Sound/CrewScream/Pain"); _inst._death = Resources.LoadAll<AudioClip>("Sound/CrewScream/Death"); }
+        var set = dead ? _inst._death : _inst._pain;
+        if (set == null || set.Length == 0 || _inst._oneShot == null) return;
+        int i = Random.Range(0, set.Length);
+        if (set.Length > 1 && i == _inst._lastScream) i = (i + 1) % set.Length;
+        _inst._lastScream = i;
+        Debug.Log($"[CrewScream] {(dead ? "전사 비명" : "부상 신음")}: {set[i].name}");
+        _inst.StartCoroutine(_inst.ScreamAfter(set[i], Random.Range(0.15f, 0.4f)));   // 관통음 바로 뒤에
+    }
+    private System.Collections.IEnumerator ScreamAfter(AudioClip c, float delay)
+    {
+        yield return new WaitForSeconds(delay);
+        if (_oneShot != null) _oneShot.PlayOneShot(c, screamVolume);
+    }
+
+    private System.Collections.IEnumerator SpallAfter(float delay, float vol)
+    {
+        yield return new WaitForSeconds(delay);
+        PlayOne(_spall, vol);
+        if (Random.value < 0.5f) { yield return new WaitForSeconds(Random.Range(0.25f, 0.5f)); PlayOne(_spall, vol * 0.55f); }   // 굴러다니는 파편
     }
 
     private void OnEngineState(ModuleDamageController who, ModuleState prev, ModuleState next)

@@ -243,14 +243,14 @@ public class TankXRayViewer : MonoBehaviour, IPointerDownHandler, IPointerUpHand
         // 겉모습 (부품 레이어·파티클·꺼진 것 제외)
         foreach (var mr in tank.GetComponentsInChildren<MeshRenderer>())
         {
-            if (!mr.enabled || !mr.gameObject.activeInHierarchy || mr.gameObject.layer == moduleLayer) continue;
+            if (!mr.enabled || !mr.gameObject.activeInHierarchy || mr.gameObject.layer == moduleLayer || mr.gameObject.layer == TigerInteriorView.Layer) continue;   // 해치 안 내부 모형은 제외
             var mf = mr.GetComponent<MeshFilter>();
             if (mf == null || mf.sharedMesh == null) continue;
             Grow(Ghost(mf.sharedMesh, w2l * mr.transform.localToWorldMatrix, mr.sharedMaterials));
         }
         foreach (var sr in tank.GetComponentsInChildren<SkinnedMeshRenderer>())
         {
-            if (!sr.enabled || !sr.gameObject.activeInHierarchy || sr.gameObject.layer == moduleLayer || sr.sharedMesh == null) continue;
+            if (!sr.enabled || !sr.gameObject.activeInHierarchy || sr.gameObject.layer == moduleLayer || sr.gameObject.layer == TigerInteriorView.Layer || sr.sharedMesh == null) continue;
             var baked = new Mesh(); sr.BakeMesh(baked, true); _baked.Add(baked);
             Grow(Ghost(baked, w2l * Matrix4x4.TRS(sr.transform.position, sr.transform.rotation, Vector3.one), sr.sharedMaterials));
         }
@@ -261,6 +261,7 @@ public class TankXRayViewer : MonoBehaviour, IPointerDownHandler, IPointerUpHand
         Transform engineSlot = null, transSlot = null;
         float caliber = CaliberOf(tank);
         var trackSpans = TrackSpans(tank, w2l);
+        var trackBoxes = TrackBoxes(tank, w2l);
         foreach (var m in tank.GetComponentsInChildren<ModuleDamageController>(false))
         {
             var col = m.GetComponent<Collider>();
@@ -273,7 +274,7 @@ public class TankXRayViewer : MonoBehaviour, IPointerDownHandler, IPointerUpHand
             var c = go.GetComponent<Collider>();
             if (c != null) c.isTrigger = true;   // 마우스 위치 판정용 (Collider.Raycast)
             bool crew = IsCrew(m);
-            if (!crew && ModelFor(m, false) == "Track") FitTrackSlot(go.transform, trackSpans);
+            if (!crew && (ModelFor(m, false)?.StartsWith("Track") ?? false)) FitTrackSlot(go.transform, trackSpans, trackBoxes);
             if (!crew && ModelFor(m, false) == "Engine") engineSlot = go.transform;
             if (!crew && ModelFor(m, false) == "Transmission") transSlot = go.transform;
             var rend = go.GetComponent<Renderer>();
@@ -478,7 +479,7 @@ public class TankXRayViewer : MonoBehaviour, IPointerDownHandler, IPointerUpHand
         MeshRenderer turret = null; float best = 0f;
         foreach (var mr in tank.GetComponentsInChildren<MeshRenderer>())
         {
-            if (!mr.enabled || mr.name.IndexOf("Turret", StringComparison.OrdinalIgnoreCase) < 0) continue;
+            if (!mr.enabled || mr.gameObject.layer == TigerInteriorView.Layer || mr.name.IndexOf("Turret", StringComparison.OrdinalIgnoreCase) < 0) continue;
             float v = mr.bounds.size.x * mr.bounds.size.z;
             if (v > best) { best = v; turret = mr; }
         }
@@ -516,7 +517,7 @@ public class TankXRayViewer : MonoBehaviour, IPointerDownHandler, IPointerUpHand
         {
             if (mf.sharedMesh == null || mf.gameObject.layer == moduleLayer || !mf.gameObject.activeInHierarchy || !mf.name.Contains("_Track_")) continue;
             var mr = mf.GetComponent<MeshRenderer>();
-            if (mr == null || !mr.enabled) continue;
+            if (mr == null || !mr.enabled || mr.gameObject.layer == TigerInteriorView.Layer) continue;
             Bounds mb = mf.sharedMesh.bounds; Matrix4x4 tm = w2l * mf.transform.localToWorldMatrix;
             float lo = float.MaxValue, hi = float.MinValue;
             for (int i = 0; i < 8; i++)
@@ -527,6 +528,51 @@ public class TankXRayViewer : MonoBehaviour, IPointerDownHandler, IPointerUpHand
             if (hi - lo > 0.2f && hi - lo < 1.5f) spans.Add(new Vector2(lo, hi));
         }
         return spans;
+    }
+
+    /// <summary>
+    /// 실제 궤도 메시들이 차지하는 상자 (전차 좌표), 한쪽에 하나씩. 궤도가 여러 조각이면 같은 쪽끼리 합침
+    /// </summary>
+    public static List<Bounds> TrackBoxes(Transform tank, Matrix4x4 w2l)
+    {
+        var boxes = new List<Bounds>();
+        if (tank == null) return boxes;
+        int moduleLayer = LayerMask.NameToLayer("Module");
+        foreach (var mf in tank.GetComponentsInChildren<MeshFilter>())
+        {
+            if (mf.sharedMesh == null || mf.gameObject.layer == moduleLayer || !mf.gameObject.activeInHierarchy || !mf.name.Contains("_Track_")) continue;
+            var mr = mf.GetComponent<MeshRenderer>();
+            if (mr == null || !mr.enabled || mr.gameObject.layer == TigerInteriorView.Layer) continue;
+            Bounds mb = mf.sharedMesh.bounds; Matrix4x4 tm = w2l * mf.transform.localToWorldMatrix;
+            var b = new Bounds(tm.MultiplyPoint3x4(mb.center), Vector3.zero);
+            for (int i = 0; i < 8; i++)
+                b.Encapsulate(tm.MultiplyPoint3x4(mb.center + Vector3.Scale(mb.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1))));
+            if (b.size.x < 0.2f || b.size.x > 1.5f) continue;
+            int same = boxes.FindIndex(o => Mathf.Sign(o.center.x) == Mathf.Sign(b.center.x));
+            if (same >= 0) { var o = boxes[same]; o.Encapsulate(b); boxes[same] = o; } else boxes.Add(b);
+        }
+        return boxes;
+    }
+
+    /// <summary>
+    /// 궤도 부품 자리를 같은 쪽 실제 궤도 전체(폭·높이·길이)에 맞춤 → 엑스레이 바퀴·궤도 모형이 실제 하부와 겹쳐 보임.
+    /// 실제 궤도 메시를 못 찾으면 폭만 맞춤 (예전 방식). 모델을 놓기 전에 부를 것
+    /// </summary>
+    public static void FitTrackSlot(Transform slot, List<Vector2> spans, List<Bounds> boxes)
+    {
+        if (slot != null && boxes != null && boxes.Count > 0)
+        {
+            Vector3 p = slot.localPosition; Bounds best = boxes[0];
+            foreach (var b in boxes) if (Mathf.Abs(b.center.x - p.x) < Mathf.Abs(best.center.x - p.x)) best = b;
+            if (Mathf.Abs(best.center.x - p.x) < 0.8f && best.size.z > 1.5f && best.size.y > 0.3f)
+            {
+                slot.localPosition = best.center;
+                slot.localRotation = Quaternion.identity;   // 모형의 +z = 전차 앞 (기동륜·유동륜 방향이 맞게)
+                slot.localScale = best.size;
+                return;
+            }
+        }
+        FitTrackSlot(slot, spans);
     }
 
     /// <summary>궤도 부품의 자리(충돌 상자)를 같은 쪽 실제 궤도의 폭과 옆 위치에 맞춤. 모델을 놓기 전에 부를 것</summary>
@@ -600,17 +646,32 @@ public class TankXRayViewer : MonoBehaviour, IPointerDownHandler, IPointerUpHand
         }
     }
 
+    /// <summary>
+    /// 전차마다 다른 하부 구조 모델: 티거 = 겹친 보기륜 8개(Track), T-34-76·85 = 큰 크리스티 보기륜 5개(Track_T34),
+    /// IS-2 = 작은 보기륜 6개 + 상부 롤러 3개(Track_IS2). 구경으로 전차를 가림
+    /// </summary>
+    public static string TrackModelFor(ModuleDamageController m)
+    {
+        var rb = m.GetComponentInParent<Rigidbody>();
+        Transform tank = rb != null ? rb.transform : m.transform.root;
+        float cal = CaliberOf(tank);
+        if (cal >= 100f) return "Track_IS2";
+        if (cal < 87f) return "Track_T34";
+        return "Track";
+    }
+
     /// <summary>부품 종류 → 모델 이름 (없으면 null = 충돌체 도형 그대로)</summary>
     public static string ModelFor(ModuleDamageController m, bool crew)
     {
         if (crew) return "Crew";
         string n = m.name;
-        if (n.Contains("Track") || m.Type == ModuleType.Track) return "Track";   // (프리팹에 종류가 Gun으로 잘못 들어간 궤도도 있어 이름으로 먼저)
+        if (n.Contains("Track") || m.Type == ModuleType.Track) return TrackModelFor(m);   // (프리팹에 종류가 Gun으로 잘못 들어간 궤도도 있어 이름으로 먼저)
         if (n.Contains("Breech") || m.Type == ModuleType.Breech) return "Breech";
         if (n.Contains("Fuel") || m.Type == ModuleType.FuelTank) return "FuelTank";
         if (n.Contains("Ammo") || m.Type == ModuleType.Ammo) return "AmmoRack";
         if (m.Type == ModuleType.Engine) return "Engine";
         if (m.Type == ModuleType.Transmission) return "Transmission";
+        if (m.Type == ModuleType.MachineGun) return "MachineGun";
         if (m.Type == ModuleType.Gun && !n.Contains("Track")) return "Barrel";
         return null;
     }
@@ -623,6 +684,7 @@ public class TankXRayViewer : MonoBehaviour, IPointerDownHandler, IPointerUpHand
     {
         if (name == null) return null;
         var prefab = Resources.Load<GameObject>("XRay/" + name);
+        if (prefab == null && name.StartsWith("Track")) prefab = Resources.Load<GameObject>("XRay/Track");
         if (prefab == null) return null;
         var go = Instantiate(prefab, stage);
         go.name = "Model_" + name;

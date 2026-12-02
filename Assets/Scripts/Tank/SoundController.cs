@@ -34,7 +34,54 @@ public abstract class SoundController : MonoBehaviour
     private bool isMoving = false;
 
     public void IsTurretMoving(bool isMoving) => SetTurretMoving(isMoving);
-    public void PlayGunFireClips() => PlayEffectSounds(CurrentGunFireClips, gunFireVolume);
+    public void PlayGunFireClips()
+    {
+        float cal = GunCaliber;
+        var set = cal > 0f ? GunReport.Get(cal) : null;
+        // IS-2(122mm): 본체도 큰 포 소리로 (해치 안의 내 전차는 그대로)
+        AudioClip[] body = CurrentGunFireClips;
+        if (set != null && set.Body != null && UseSpeedOfSound) body = set.Body;
+        PlayEffectSounds(body, gunFireVolume);
+        if (set != null) PlayGunEchoes(set);
+    }
+
+    // ── 포성 메아리 층 ─────────────────────────────
+    private float _gunCaliber = -1f;
+    /// <summary>이 전차 주포 구경(mm). 철갑탄 정보에서 읽음, 못 찾으면 0</summary>
+    protected float GunCaliber
+    {
+        get
+        {
+            if (_gunCaliber >= 0f) return _gunCaliber;
+            var fc = GetComponent<FireController>();
+            if (fc == null) fc = GetComponentInChildren<FireController>(true);
+            if (fc == null) fc = GetComponentInParent<FireController>();
+            var sh = fc != null && fc.APShellPrefab != null ? fc.APShellPrefab.Shell : null;
+            _gunCaliber = sh != null ? sh.caliber : 0f;
+            return _gunCaliber;
+        }
+    }
+
+    /// <summary>해치 안에서 바깥 울림이 얼마나 들리는지 (내 전차만 0.35)</summary>
+    protected virtual float EchoMuffle => 1f;
+
+    private void PlayGunEchoes(GunReport.Set set)
+    {
+        if (normalSource == null) return;
+        float baseDelay = UseSpeedOfSound && PoolManager.Instance != null ? PoolManager.Instance.GetSoundDelay(transform.position) : 0f;
+        // 거리 (멀수록 울림이 주가 됨)
+        float dist = 0f;
+        var cam = Camera.main;
+        if (cam != null && UseSpeedOfSound) dist = Vector3.Distance(cam.transform.position, transform.position);
+        float far01 = Mathf.Clamp01(dist / 1500f);
+        float m = EchoMuffle;
+        float vMid = Mathf.Lerp(0.55f, 0.9f, far01) * m * gunFireVolume;
+        float vFar = Mathf.Lerp(0.4f, 1f, far01) * m * gunFireVolume;
+        var mid = GunReport.Pick(set.Mid);
+        var far = GunReport.Pick(set.Far);
+        if (mid != null) StartCoroutine(CoPlayDelayed(mid, vMid, baseDelay + Random.Range(0.04f, 0.12f)));
+        if (far != null) StartCoroutine(CoPlayDelayed(far, vFar, baseDelay + Random.Range(0.25f, 0.6f)));
+    }
 
     /// <summary>지금 쓸 주포 발사음 (플레이어는 해치 안에 있으면 전차 안에서 듣는 소리)</summary>
     protected virtual AudioClip[] CurrentGunFireClips => gunFireClip;
@@ -213,7 +260,7 @@ public abstract class SoundController : MonoBehaviour
 
     private IEnumerator CoPlayDelayed(AudioClip clip, float volume, float delay)
     {
-        yield return new WaitForSeconds(delay);
+        if (delay > 0f) yield return new WaitForSeconds(delay);
         if (normalSource != null)
             normalSource.PlayOneShot(clip, volume);
     }

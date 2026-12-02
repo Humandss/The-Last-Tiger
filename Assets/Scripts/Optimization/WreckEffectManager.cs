@@ -25,6 +25,11 @@ public class WreckEffectManager : MonoBehaviour
     // ── 내부 상태 ──────────────────────────────────────────
 
     private float currentCullDistance;
+    // 거리 컬링을 최소 이 거리부터만 (예전 100~300m는 교전 거리(0.5~1.5km)보다 훨씬 가까워서,
+    // 쌍안경을 들었다 내릴 때마다 줌 배율에 따라 컬링 거리가 바뀌며 불타는 잔해의 불·연기가 꺼졌다 켜졌음)
+    private const float FarCull = 2500f;
+    // 경계에서 깜빡이지 않게: 끌 때는 컬링 거리의 15% 더 멀어져야 끔
+    private const float Hysteresis = 1.15f;
     private Camera mainCam;
     private bool prevIsZooming;
 
@@ -130,7 +135,8 @@ public class WreckEffectManager : MonoBehaviour
         {
             FireEntry entry = activeFires[i];
             float dist = Vector3.Distance(playerPos, entry.anchor.position);
-            SetEmission(entry, dist <= currentCullDistance);
+            if (entry.isEmitting) { if (dist > currentCullDistance * Hysteresis) SetEmission(entry, false); }
+            else if (dist <= currentCullDistance) SetEmission(entry, true);
         }
     }
 
@@ -140,14 +146,14 @@ public class WreckEffectManager : MonoBehaviour
             CameraController.cameraInstance == null ||
             !CameraController.cameraInstance.IsZooming)
         {
-            currentCullDistance = baseCullDistance;
+            currentCullDistance = Mathf.Max(baseCullDistance, FarCull);
             return;
         }
 
         float zoomMag = Mathf.Max(1f, CameraController.cameraInstance.BaseFov
                                       / Mathf.Max(1f, mainCam.fieldOfView));
 
-        currentCullDistance = baseCullDistance * zoomMag;
+        currentCullDistance = Mathf.Max(baseCullDistance * zoomMag, FarCull);
     }
 
     private void Evict()
@@ -155,11 +161,9 @@ public class WreckEffectManager : MonoBehaviour
         FireEntry evicted = activeFires[0];
         activeFires.RemoveAt(0);
 
+        // 한꺼번에 사라지지 않고 2초에 걸쳐 잦아들며 꺼짐 (예전: 그 자리에서 바로 회수 → 불이 뚝 끊김)
         if (evicted.vfx != null)
-        {
-            evicted.vfx.transform.SetParent(null);
-            PoolManager.Instance.Return(evicted.vfx);
-        }
+            EffectFader.FadeOutAndReturn(evicted.vfx, 2f);
     }
 
     private void SetEmission(FireEntry entry, bool enable)

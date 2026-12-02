@@ -52,6 +52,9 @@ public class PlayerDeathHandler : MonoBehaviour
         if (_triggered) return;
         _triggered = true;
 
+        // 귀 울림 + 먹먹함 + 시야가 가장자리부터 어두워지고 흐려짐 → 이어서 검은 화면 페이드
+        ShellShockFx.Play(true, fadeDelay + fadeDuration);
+
         // 사망 즉시 캔버스 생성 → GUI 즉시 차단
         var canvasGo = BuildFadeCanvas(out var cg);
         StartCoroutine(DeathSequence(canvasGo, cg));

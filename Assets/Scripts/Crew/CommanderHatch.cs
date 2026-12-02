@@ -211,6 +211,9 @@ public class CommanderHatch : MonoBehaviour
         _cmdCol.center = _cmdCenter0 + _cmdCol.transform.InverseTransformVector(turret.up * (_raise * k));
     }
 
+    /// <summary>전차장이 해치 밖으로 얼마나 나와 있나 (1 = 완전히 밖, 0 = 안). 적 기관총이 봄</summary>
+    public static float Exposure01 => 1f - Mathf.Clamp01(Inside01 * 2f);
+
     /// <summary>포탄이 어딘가에 맞았음 (BallisticManager). 해치 밖에 나와 있으면 가까이 맞은 만큼 파편에 다칠 수 있음</summary>
     public static void ReportImpact(Vector3 point, bool he)
     {
